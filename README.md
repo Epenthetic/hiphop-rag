@@ -12,7 +12,7 @@ Wikipedia ──ingest──> pages.jsonl ──chunk──> chunks.jsonl ──
 question ──embed──> nearest chunks ──> prompt with numbered sources ──> local LLM ──> answer with [n] citations
 ```
 
-- **ingest**: pulls every article linked from the "<year> in hip hop music" overview pages, keeps the albums, artists, producers and labels (decided by Wikipedia categories), and adds anything in `data/seeds.txt`. Album year, artist, producers and label come from category names.
+- **ingest**: pulls every article linked from the "<year> in hip hop music" overview pages, keeps the albums, artists, producers and labels (decided by Wikipedia categories), and adds anything in `data/seeds.txt`. Each page gets a primary type and a `roles` list: someone who performs on their own records is an `artist` with `producer` as a secondary role; someone who only makes tracks for others is a `producer`. Album year, artist, producers and label come from category names. Everything fetched is cached in `data/cache.sqlite` with its Wikipedia revision id, so a re-run downloads only what is new. See [decisions.md](decisions.md) for why the rules are the way they are.
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
 - **ask**: retrieves the top k chunks and has the model answer from those only, with citations.
@@ -28,30 +28,32 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 ollama pull nomic-embed-text
-ollama pull llama3.1:8b            # or any chat model that fits your VRAM
+ollama pull qwen3.5:4b             # or any chat model that fits your VRAM (set CHAT_MODEL)
 ```
 
-Then edit `USER_AGENT` in `hiphop_rag/wiki.py` and put your email in it. Wikimedia asks for contact information from API clients.
+Then set the `WikiEmail` environment variable to your email. Wikimedia asks API clients for contact information in the User-Agent; reading it from the environment keeps it out of the repository.
 
 ## Run
 
 Try a small run first to check that everything works:
 
 ```bash
-python -m hiphop_rag ingest --limit 50
+python -m hiphop_rag ingest --limit 150
 python -m hiphop_rag chunk
 python -m hiphop_rag index
 python -m hiphop_rag ask "How was Aquemini recorded?" --retrieve-only
 python -m hiphop_rag ask "How was Aquemini recorded?"
 ```
 
-Then the full corpus. `ingest` resumes where it stopped, and `index` skips chunks that are already stored:
+Then the full corpus. `ingest` keeps everything it downloads in the cache, so an interrupted run loses nothing, and `index` skips chunks that are already stored:
 
 ```bash
 python -m hiphop_rag ingest
 python -m hiphop_rag chunk
 python -m hiphop_rag index
 ```
+
+`ingest` rewrites `pages.jsonl` from the cache on every run, so changes to the classification rules apply without downloading again. `--limit N` writes a sample of N kept pages spread evenly over `seeds.txt` and every year, evenly spaced within each year's list (the same sample every time). `--refresh` checks every cached page's revision id against Wikipedia (one request per 50 pages) and refetches only the pages that changed.
 
 `--retrieve-only` shows what the model would see without calling it. Use it first whenever an answer looks wrong: most bad answers come from bad retrieval.
 

@@ -10,7 +10,9 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("ingest", help="download articles from Wikipedia")
-    s.add_argument("--limit", type=int, help="fetch at most N new articles (for a test run)")
+    s.add_argument("--limit", type=int, help="write N kept articles spread evenly over seeds and years (for a test run)")
+    s.add_argument("--refresh", action="store_true",
+                   help="check cached pages against Wikipedia's revision ids and refetch changed ones")
 
     sub.add_parser("chunk", help="split articles into chunks")
 
@@ -30,7 +32,7 @@ def main() -> None:
     args = p.parse_args()
     if args.cmd == "ingest":
         from . import ingest
-        ingest.run(CFG, args.limit)
+        ingest.run(CFG, args.limit, args.refresh)
     elif args.cmd == "chunk":
         from . import chunk
         chunk.run(CFG)

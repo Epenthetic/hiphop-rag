@@ -3,3 +3,5 @@ __pycache__/
 chroma/
 data/*.jsonl
 eval/results/
+data/*.sqlite
+data/*.tmp

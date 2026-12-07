@@ -58,9 +58,73 @@ def test_album_facts_and_classify():
     assert facts["producers"] == ["Organized Noize"]
     assert facts["labels"] == ["LaFace Records"]
     assert ingest.classify(cats) == "album"
-    assert ingest.classify(["American hip hop record producers", "Rappers from Detroit"]) == "producer"
+    # Performer outranks producer; producer stays as a secondary role.
+    assert ingest.classify(["American hip hop record producers", "Rappers from Detroit"]) == "artist"
+    assert ingest.roles(["American hip hop record producers", "Rappers from Detroit"]) == ["artist", "producer"]
+    assert ingest.classify(["American hip hop record producers", "1971 births"]) == "producer"
     assert ingest.classify(["Rappers from Detroit"]) == "artist"
     assert ingest.classify(["1975 births"]) is None
+
+
+def test_label_pages_are_not_albums():
+    # Label pages carry a category for their own releases; this used to make
+    # Stones Throw Records classify as an album.
+    stones_throw = ["American independent record labels", "Hip hop record labels",
+                    "Stones Throw Records albums", "Record labels established in 1996"]
+    assert ingest.classify(stones_throw) == "label"
+    # A label check beats artist hints too (group-and-label collectives).
+    assert ingest.classify(["Hip hop record labels", "Hip hop groups from Minnesota"]) == "label"
+    # ...but not for a person whose page absorbed their label's categories.
+    e40 = ["1967 births", "Living people", "Hip-hop record labels",
+           "American hip-hop record producers", "Rappers from California"]
+    assert ingest.classify(e40) == "artist"
+
+
+def test_album_labels_widened_and_cross_checked():
+    cats = ["2003 albums", "Ruff Ryders Entertainment albums", "Lench Mob Productions albums",
+            "Mello Music Group albums", "Definitive Jux albums", "Big Dada albums",
+            "Big Beat Records (American record label) albums", "El-P albums"]
+    known = frozenset(ingest.label_name(t) for t in ["Definitive Jux", "Big Dada (record label)"])
+    facts = ingest.album_facts(cats, known)
+    assert facts["labels"] == ["Ruff Ryders Entertainment", "Lench Mob Productions",
+                               "Mello Music Group", "Definitive Jux", "Big Dada",
+                               "Big Beat Records"]
+    assert facts["artists"] == ["El-P"]
+    # Without the cross-check, suffixless labels are mistaken for artists.
+    assert "Definitive Jux" in ingest.album_facts(cats)["artists"]
+
+
+def test_album_year_variants():
+    for cat, year in [("1997 debut albums", 1997), ("1999 soundtrack albums", 1999),
+                      ("2004 compilation albums", 2004), ("2001 debut EPs", 2001)]:
+        assert ingest.album_facts([cat])["year"] == year, cat
+    # Earliest year wins; decade stubs and non-album year categories are ignored.
+    assert ingest.album_facts(["2005 remix albums", "1998 albums"])["year"] == 1998
+    assert ingest.album_facts(["1990s hip-hop album stubs", "1997 births"])["year"] is None
+    # Names that start with four digits are not years.
+    f = ingest.album_facts(["2009 albums", "1017 Records albums", "1200 Techniques albums"])
+    assert f["year"] == 2009 and f["labels"] == ["1017 Records"] and f["artists"] == ["1200 Techniques"]
+
+
+def test_producer_is_not_credited_as_album_artist():
+    # Kanye West produced The Blueprint but it is Jay-Z's album.
+    blueprint = ["2001 albums", "Jay-Z albums", "Albums produced by Kanye West",
+                 "Roc-A-Fella Records albums"]
+    f = ingest.album_facts(blueprint, known_artists=frozenset({"Jay-Z", "Kanye West"}))
+    assert f["artists"] == ["Jay-Z"] and f["producers"] == ["Kanye West"]
+    # A producer's own (e.g. instrumental) album credits them as the artist.
+    donuts = ["2006 albums", "J Dilla albums", "Albums produced by J Dilla"]
+    f = ingest.album_facts(donuts, known_artists=frozenset({"J Dilla"}))
+    assert f["artists"] == ["J Dilla"] and f["producers"] == ["J Dilla"]
+
+
+def test_album_artist_names():
+    cats = ["8Ball & MJG albums", "Horrorcore albums", "Sequel albums",
+            "East West Records remix albums", "Pete Rock albums", "1990s concept albums"]
+    assert ingest.album_facts(cats)["artists"] == ["8Ball & MJG"]
+    # A known page bypasses the genre-word filter ("rock").
+    facts = ingest.album_facts(cats, known_artists=frozenset({"Pete Rock"}))
+    assert facts["artists"] == ["8Ball & MJG", "Pete Rock"]
 
 
 def test_chunk_metadata(cfg):
@@ -117,23 +181,45 @@ def test_score():
     assert m["mrr"] == pytest.approx((1 + 1 / 3 + 1 / 12) / 4)
 
 
+class FakeWiki:
+    """Stands in for the HTTP client; counts calls so cache hits are visible."""
+    revid = 1
+
+    def __init__(self):
+        self.calls = 0
+
+    def links(self, title):
+        self.calls += 1
+        if title.startswith("1999"):
+            return title, ["Album X", "Some City", "Gone Page"], self.revid
+        return None, [], None
+
+    def categories(self, titles):
+        self.calls += 1
+        cats = {"Album X": ["1999 albums", "Artist Y albums"],
+                "Some City": ["Cities in Georgia"], "Seed Page": ["Whatever"]}
+        redirects = {"seed page": "Seed Page"}
+        resolved = [redirects.get(t, t) for t in titles]
+        return ({t: cats[t] for t in resolved if t in cats}, redirects,
+                {t: self.revid for t in resolved if t in cats})
+
+    def revisions(self, titles):
+        self.calls += 1
+        redirects = {"seed page": "Seed Page"}
+        known = {"Album X", "Some City", "Seed Page"} | {t for t in titles if t.startswith("1999")}
+        return {redirects.get(t, t): self.revid for t in titles
+                if redirects.get(t, t) in known}, redirects
+
+    def extract(self, title):
+        self.calls += 1
+        return {"title": title, "url": f"https://x/{title}",
+                "text": f"Body text r{self.revid}.", "revid": self.revid}
+
+
 def test_ingest_flow_with_fake_wiki(cfg, monkeypatch):
-    """ingest.run end to end with the HTTP layer replaced."""
-    class FakeWiki:
-        def links(self, title):
-            return (title, ["Album X", "Some City"]) if title.startswith("1999") else (None, [])
-
-        def categories(self, titles):
-            cats = {"Album X": ["1999 albums", "Artist Y albums"],
-                    "Some City": ["Cities in Georgia"], "Seed Page": ["Whatever"]}
-            redirects = {"seed page": "Seed Page"}
-            resolved = [redirects.get(t, t) for t in titles]
-            return {t: cats[t] for t in resolved if t in cats}, redirects
-
-        def extract(self, title):
-            return {"title": title, "url": f"https://x/{title}", "text": "Body text."}
-
-    monkeypatch.setattr(ingest, "Wiki", FakeWiki)
+    """ingest.run end to end with the HTTP layer replaced, through the cache."""
+    fake = FakeWiki()
+    monkeypatch.setattr(ingest, "Wiki", lambda: fake)
     cfg.pages_path.unlink()
     cfg.seeds_path.write_text("# comment\nseed page\n")
     c = replace(cfg, first_year=1999, last_year=1999)
@@ -142,5 +228,84 @@ def test_ingest_flow_with_fake_wiki(cfg, monkeypatch):
     assert set(rows) == {"Album X", "Seed Page"}
     assert rows["Album X"]["year"] == 1999 and rows["Album X"]["artists"] == ["Artist Y"]
     assert rows["Seed Page"]["page_type"] == "other"
-    ingest.run(c)  # resumable: nothing new appended
+    first_calls = fake.calls
+
+    # A second run is served entirely from the cache (missing pages included).
+    ingest.run(c)
+    assert fake.calls == first_calls
     assert len(c.pages_path.read_text().splitlines()) == 2
+
+    # --refresh: one revision check per batch; unchanged pages aren't refetched.
+    fake.calls = 0
+    ingest.run(c, refresh=True)
+    assert fake.calls == 3  # revision checks: year page, candidates, album credit names
+    # After an edit on Wikipedia, refresh refetches the changed pages.
+    fake.revid = 2
+    ingest.run(c, refresh=True)
+    assert "r2" in c.pages_path.read_text()
+
+
+def test_performer_vs_producer():
+    credited = frozenset({"DJ Pooh"})
+    labels = frozenset({"Ruff Ryders"})
+    producer_cats = ["American hip-hop record producers", "Rappers from New York"]
+    # Roster on a label -> artist; genre "artists" categories are not evidence.
+    r, ev = ingest.primary_roles("X", producer_cats + ["Hardcore hip-hop artists"], credited, labels)
+    assert r == ["producer"] and ev == []
+    r, ev = ingest.primary_roles("X", producer_cats + ["Ruff Ryders artists"], credited, labels)
+    assert r == ["artist", "producer"]
+    # Album credit in the corpus -> artist.
+    assert ingest.primary_roles("DJ Pooh", producer_cats, credited, labels)[0][0] == "artist"
+    # Group membership counts for a person, not for a production team.
+    team = ["American hip-hop record producers", "Hip-hop groups from Georgia",
+            "Dungeon Family members"]
+    assert ingest.primary_roles("Organized Noize", team, credited, labels)[0][0] == "producer"
+    person = ["1966 births", "American hip-hop record producers", "Hip-hop DJs",
+              "Gang Starr Foundation members"]
+    assert ingest.primary_roles("DJ Premier", person, credited, labels)[0] == ["artist", "producer"]
+    # Pure producer.
+    assert ingest.primary_roles("Just Blaze", ["American hip-hop record producers"],
+                                credited, labels)[0] == ["producer"]
+
+def test_discography_category_and_song_pages():
+    mix = ["1963 births", "American rappers", "Record producers from Washington (state)"]
+    assert ingest.primary_roles("Sir Mix-a-Lot", mix, frozenset(), frozenset())[0][0] == "producer"
+    r, ev = ingest.primary_roles("Sir Mix-a-Lot", mix, frozenset(), frozenset(),
+                                 discography=frozenset({"Sir Mix-a-Lot"}))
+    assert r == ["artist", "producer"] and ev == ["own albums/songs category"]
+    # Song pages carry "produced by ... (record producers)" categories.
+    assert ingest.classify(["Song recordings produced by Stargate (record producers)"]) is None
+
+
+def test_spread_sample():
+    groups = [list("ab"), [f"x{i}" for i in range(10)], [f"y{i}" for i in range(10)]]
+    picked = ingest.spread(groups, 10)
+    assert len(picked) == 10 and picked[:2] == ["a", "b"]  # small group fully used
+    assert sum(p.startswith("x") for p in picked) == 4 and sum(p.startswith("y") for p in picked) == 4
+    assert [p for p in picked if p.startswith("x")] == ["x0", "x2", "x5", "x7"]  # evenly spaced
+    assert ingest.spread(groups, 100) == [x for g in groups for x in g]
+    assert ingest.spread(groups, 10) == picked  # deterministic
+
+
+def test_release_type_categories():
+    cats = ["2007 compilation albums", "Common (rapper) compilation albums", "Slum Village EPs",
+            "Slum Village albums", "Death Row Records compilation albums",
+            "Conglomerate (record label) albums", "Hip-hop compilation albums",
+            "Self-released albums", "Juno Award for International Album of the Year albums"]
+    f = ingest.album_facts(cats)
+    assert f["year"] == 2007
+    assert f["artists"] == ["Common (rapper)", "Slum Village"]
+    assert f["labels"] == ["Death Row Records", "Conglomerate"]
+    # Duos and R&B groups are performers.
+    assert ingest.classify(["American hip-hop duos", "Def Jam Recordings artists"]) == "artist"
+    assert ingest.classify(["American contemporary R&B musical groups"]) == "artist"
+
+
+def test_credit_names_resolved_through_their_own_page():
+    cats = ["2004 albums", "Mos Def albums", "Fast & Furious albums", "Quannum Projects albums",
+            "Unknown Crew albums"]
+    names = {"Mos Def": ("artist", "Yasiin Bey"), "Fast & Furious": ("none", None),
+             "Quannum Projects": ("label", "Quannum Projects")}
+    f = ingest.album_facts(cats, names=names)
+    assert f["artists"] == ["Yasiin Bey", "Unknown Crew"]  # no page: heuristic keeps it
+    assert f["labels"] == ["Quannum Projects"]

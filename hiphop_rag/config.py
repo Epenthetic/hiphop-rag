@@ -21,7 +21,7 @@ class Config:
     # Ollama
     ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
     embed_model: str = _env("EMBED_MODEL", "nomic-embed-text")
-    chat_model: str = _env("CHAT_MODEL", "llama3.1:8b")
+    chat_model: str = _env("CHAT_MODEL", "qwen3.5:4b")
     # nomic-embed-text was trained with these task prefixes. Other embedding
     # models use different ones (or none): check the model card if you switch.
     doc_prefix: str = _env("DOC_PREFIX", "search_document: ")
@@ -48,6 +48,10 @@ class Config:
     @property
     def chunks_path(self) -> Path:
         return self.data_dir / "chunks.jsonl"
+
+    @property
+    def cache_path(self) -> Path:
+        return self.data_dir / "cache.sqlite"
 
     @property
     def seeds_path(self) -> Path:
