@@ -1,0 +1,49 @@
+"""Command line: python -m hiphop_rag <command>"""
+import argparse
+from pathlib import Path
+
+from .config import CFG, ROOT
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="hiphop_rag")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("ingest", help="download articles from Wikipedia")
+    s.add_argument("--limit", type=int, help="fetch at most N new articles (for a test run)")
+
+    sub.add_parser("chunk", help="split articles into chunks")
+
+    s = sub.add_parser("index", help="embed chunks and store them in Chroma")
+    s.add_argument("--reset", action="store_true", help="drop and rebuild the collection")
+
+    s = sub.add_parser("ask", help="ask a question")
+    s.add_argument("question")
+    s.add_argument("-k", type=int, help=f"chunks to retrieve (default {CFG.top_k})")
+    s.add_argument("--retrieve-only", action="store_true",
+                   help="show retrieved chunks without calling the LLM")
+
+    s = sub.add_parser("eval", help="measure retrieval against a question set")
+    s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
+    s.add_argument("--label", default="", help="name for this run, e.g. 'chunk200'")
+
+    args = p.parse_args()
+    if args.cmd == "ingest":
+        from . import ingest
+        ingest.run(CFG, args.limit)
+    elif args.cmd == "chunk":
+        from . import chunk
+        chunk.run(CFG)
+    elif args.cmd == "index":
+        from . import store
+        store.run_index(CFG, args.reset)
+    elif args.cmd == "ask":
+        from . import answer
+        answer.run(CFG, args.question, args.k, args.retrieve_only)
+    elif args.cmd == "eval":
+        from . import evaluate
+        evaluate.run(CFG, args.questions, args.label)
+
+
+if __name__ == "__main__":
+    main()

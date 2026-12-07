@@ -1,0 +1,67 @@
+"""Settings in one place. Override any of them with environment variables."""
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(name, default)
+
+
+@dataclass(frozen=True)
+class Config:
+    # Paths
+    data_dir: Path = Path(_env("DATA_DIR", str(ROOT / "data")))
+    chroma_dir: Path = Path(_env("CHROMA_DIR", str(ROOT / "chroma")))
+    results_dir: Path = Path(_env("RESULTS_DIR", str(ROOT / "eval" / "results")))
+    collection: str = _env("COLLECTION", "hiphop")
+
+    # Ollama
+    ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
+    embed_model: str = _env("EMBED_MODEL", "nomic-embed-text")
+    chat_model: str = _env("CHAT_MODEL", "llama3.1:8b")
+    # nomic-embed-text was trained with these task prefixes. Other embedding
+    # models use different ones (or none): check the model card if you switch.
+    doc_prefix: str = _env("DOC_PREFIX", "search_document: ")
+    query_prefix: str = _env("QUERY_PREFIX", "search_query: ")
+
+    # "ollama" for real use; "hash" is a crude offline embedder for tests.
+    embedder: str = _env("EMBEDDER", "ollama")
+
+    # Corpus scope
+    first_year: int = int(_env("FIRST_YEAR", "1997"))
+    last_year: int = int(_env("LAST_YEAR", "2009"))
+
+    # Chunking (in words, not tokens; ~0.75 words per token for English)
+    chunk_words: int = int(_env("CHUNK_WORDS", "300"))
+    overlap_words: int = int(_env("OVERLAP_WORDS", "50"))
+
+    # Retrieval
+    top_k: int = int(_env("TOP_K", "6"))
+
+    @property
+    def pages_path(self) -> Path:
+        return self.data_dir / "pages.jsonl"
+
+    @property
+    def chunks_path(self) -> Path:
+        return self.data_dir / "chunks.jsonl"
+
+    @property
+    def seeds_path(self) -> Path:
+        return self.data_dir / "seeds.txt"
+
+    def snapshot(self) -> dict:
+        """Settings that affect results, saved with every eval run."""
+        return {
+            "embedder": self.embedder,
+            "embed_model": self.embed_model,
+            "chunk_words": self.chunk_words,
+            "overlap_words": self.overlap_words,
+            "collection": self.collection,
+        }
+
+
+CFG = Config()

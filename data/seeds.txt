@@ -1,0 +1,41 @@
+# Articles to include even if the year pages don't link them or their
+# categories don't match the album/artist/producer/label rules.
+# One Wikipedia title per line. Redirects are followed.
+
+# Producers
+Timbaland
+The Neptunes
+Dr. Dre
+Kanye West
+J Dilla
+Just Blaze
+Swizz Beatz
+DJ Premier
+Organized Noize
+Mannie Fresh
+Pete Rock
+Madlib
+Scott Storch
+
+# Labels
+Roc-A-Fella Records
+Cash Money Records
+No Limit Records
+Ruff Ryders Entertainment
+Rawkus Records
+Definitive Jux
+Bad Boy Records
+Aftermath Entertainment
+Def Jam Recordings
+G-Unit Records
+Stones Throw Records
+
+# Collectives and scenes
+Dungeon Family
+Soulquarians
+Native Tongues
+Crunk
+Southern hip hop
+Hyphy
+Chopped and screwed
+Alternative hip hop
