@@ -135,3 +135,12 @@ def test_ask_appends_kept_web_sources(monkeypatch):
     assert "limit" in out["web"]["error"] and len(out["sources"]) == 1
     out = web.ask(CFG, "off", False, FakeRetriever(), None, web=False, limiter=limiter)
     assert out["web"] is None
+
+
+def test_failure_messages_are_fixed_phrases():
+    class BadRequestError(Exception): pass
+    class AuthenticationError(Exception): pass
+    assert wl.failure(BadRequestError("Your credit balance is too low")) == "the owner's provider account has no credits"
+    assert wl.failure(AuthenticationError("invalid x-api-key sk-secret")) == "the provider rejected the owner's credentials"
+    assert wl.failure(ImportError("no anthropic")) == "the provider's SDK is not installed"
+    assert wl.failure(RuntimeError("echo of the request")) == "RuntimeError"

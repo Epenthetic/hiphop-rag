@@ -317,6 +317,21 @@ def filter_snippets(cfg: Config, question: str, snippets: list[Snippet], names: 
     return kept[:cfg.web_max_snippets], discarded
 
 
+def failure(e: Exception) -> str:
+    """A short cause for visitors. Fixed phrases only: provider error text
+    can echo request details, so it is never shown as is."""
+    name, text = type(e).__name__, str(e).lower()
+    if isinstance(e, ImportError):
+        return "the provider's SDK is not installed"
+    if "credit balance" in text or "quota" in text or "billing" in text:
+        return "the owner's provider account has no credits"
+    if "authentication" in name.lower() or "permission" in name.lower() or "api key" in text:
+        return "the provider rejected the owner's credentials"
+    if "ratelimit" in name.lower():
+        return "the provider's rate limit was reached"
+    return name
+
+
 def lookup(cfg: Config, provider: str, question: str, sources: list[dict], route=None) -> Lookup:
     """Search, then filter. Errors are reported, never raised: the local
     answer must still come back if the provider fails."""
@@ -325,7 +340,7 @@ def lookup(cfg: Config, provider: str, question: str, sources: list[dict], route
     try:
         found = search(cfg, provider, question, names[0] if names else None)
     except Exception as e:  # SDK missing, bad key, network, provider error
-        result.error = f"web lookup failed ({type(e).__name__})"
+        result.error = f"web lookup failed ({failure(e)})"
         return result
     try:
         result.kept, result.discarded = filter_snippets(cfg, question, found, names)
