@@ -144,3 +144,12 @@ def test_failure_messages_are_fixed_phrases():
     assert wl.failure(AuthenticationError("invalid x-api-key sk-secret")) == "the provider rejected the owner's credentials"
     assert wl.failure(ImportError("no anthropic")) == "the provider's SDK is not installed"
     assert wl.failure(RuntimeError("echo of the request")) == "RuntimeError"
+
+
+def test_limit_keeps_most_relevant():
+    cfg = replace(CFG, web_max_snippets=2)
+    s = [snip(f"https://x.example/{i}", f"Ja Rule fact {i}") for i in range(1, 5)]
+    kept, dropped = wl.filter_snippets(cfg, "q", s, ["Ja Rule"], judge_fn=lambda *a: {
+        1: (True, "r", 1), 2: (True, "r", 2), 3: (False, "no", 1), 4: (True, "r", 3)})
+    assert [k.url[-1] for k in kept] == ["4", "2"]
+    assert {d.url[-1]: d.reason for d in dropped}["1"] == "over the snippet limit"

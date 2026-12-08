@@ -233,7 +233,7 @@ Off by default; everything else runs locally. The owner of an instance can let v
 
 | `WEB_LOOKUP` | key variable | search | snippet text |
 |---|---|---|---|
-| `anthropic` | `ANTHROPIC_API_KEY`, or a Console sign-in (`ant auth login`) | Claude web search tool | quoted from the page (`cited_text`) |
+| `anthropic` | `ANTHROPIC_API_KEY`, or a Console sign-in (`ant auth login`) | Claude web search tool (basic version), `claude-haiku-5-5` | quoted from the page (`cited_text`) |
 | `openai` | `OPENAI_API_KEY` | Responses API `web_search` | the provider's sentence citing the page |
 | `gemini` | `GEMINI_API_KEY` | Interactions API `google_search` | the provider's sentence citing the page |
 
@@ -246,7 +246,7 @@ python -m hiphop_rag serve
 The key is read only from the environment (or, for Anthropic, the SDK's stored sign-in) and never reaches the page. When a provider and its key are both set, the page shows a "web lookup" checkbox, unticked, with a note that the question is sent to the named provider. Each lookup is billed to the owner's account: `WEB_LOOKUP_HOURLY_LIMIT` (default 30) caps lookups per hour across all visitors, `WEB_MAX_SEARCHES` (default 3) caps searches per lookup, and `WEB_MODEL` overrides the provider's default model. Claude requests enable server-side fallbacks, so an overloaded model falls back instead of failing. If the provider fails or the limit is reached, the answer comes from Wikipedia alone and the page says why.
 
 Only cited snippets enter the pipeline, never the provider's answer as a whole, and each one passes two local checks before the local model sees it as a source:
-1. **Anchor:** the snippet names the question's subject (router entities and the top local article titles). Snippets from blocked domains are dropped here; Reddit is blocked, because its terms forbid scraping and redistribution without consent.
+1. **Anchor:** the snippet names the question's subject (router entities and the top local article titles). Snippets from blocked domains are dropped here: Reddit, because its terms forbid scraping and redistribution without consent, and Wikipedia, which is already the local corpus. Claude and OpenAI also exclude them from the search itself.
 2. **Judge:** the local chat model reads each remaining snippet with the question and keeps it only if it is about the same subject (not a namesake) and helps answer the question, with a one-line reason. JSON-schema output, temperature 0. If the judge can't be reached, no web snippet is used.
 
 Kept snippets appear as numbered sources tagged "web"; the answer prompt tells the model to prefer the Wikipedia sources and to name the website when it uses a web one. Discarded snippets are listed under the answer with their reasons, unlinked.
@@ -256,13 +256,17 @@ Kept snippets appear as numbered sources tagged "web"; the answer prompt tells t
 | filter | precision | recall | wrong snippets kept |
 |---|---|---|---|
 | anchor only | 0.44 | 1.00 | 22 of 27 |
-| judge only, qwen3.5:9b | 0.94 | 0.88 | 1 |
-| anchor + judge, qwen3.5:9b (the app) | 0.94 | 0.88 | 1 |
-| anchor + judge, qwen3.5:4b | 1.00 | 0.88 | 0 |
+| anchor + judge, qwen3.5:9b, first prompt | 0.94 | 0.88 | 1 |
+| anchor + judge, qwen3.5:4b, first prompt | 1.00 | 0.88 | 0 |
+| anchor + judge, qwen3.5:9b, with relevance rating (the app) | 0.89 | 1.00 | 2 |
 
-The anchor rule alone barely filters: names like "Common", "Be" or "The Game" are ordinary words, so namesakes pass it. Its use is to drop clearly unrelated pages before the judge runs. Both judges rejected the same two snippets I labelled as keep: Nas signing to Def Jam in 2006 (for "how did the feud end?") and Lauryn Hill's Unplugged album (for "why no second studio album?"). Both are related context rather than direct answers, so those two labels are debatable. The set is small and synthetic: it tests the filter's logic, not live search results.
+The relevance rating (1–3) came from the first live test: the snippet limit kept the first five the provider returned, and cut the one that answered the question best ("the fight with 50 combined with the drama at Murder Inc. seemingly hindered Ja's career"). The limit now keeps the highest rated. Asking for the rating also changed the judge's decisions: on the 12 live snippets it kept 4 instead of 5 and dropped the off-question ones (a 2011 prison sentence); on the labelled set recall rose to 1.00 and one more wrong snippet got through. Both wrong ones were rated 2 and are related context (Clipse's later dispute with Jive, the song that started the Nas feud). Discarding snippets rated 1 would not have caught them and would have dropped one correct snippet, so the rating only orders snippets.
 
-Not covered by the tests: the three provider calls need keys and network access. They follow each provider's documented API and are untested against the live services here. The tests cover everything after the call (citation parsing, filtering, rate limiting, the UI path) with a fake provider and judge.
+The anchor rule alone barely filters: names like "Common", "Be" or "The Game" are ordinary words, so namesakes pass it. Its use is to drop clearly unrelated pages before the judge runs. With the first prompt, both judges rejected the same two snippets I labelled as keep: Nas signing to Def Jam in 2006 (for "how did the feud end?") and Lauryn Hill's Unplugged album (for "why no second studio album?"). Both are related context rather than direct answers, so those two labels are debatable. The set is small and synthetic: it tests the filter's logic, not live search results.
+
+First live test (Claude, "What made Ja Rule lose popularity?"): the newer search tool (`web_search_20260318`) filters results by running code, used up its three searches doing so and ended with an answer that cited nothing, so the app uses the basic tool. With it, Opus cited 12 passages but took about 60k input tokens (every search result enters the context); Haiku cited 16 relevant passages in 14 s, so Haiku is the default for this job.
+
+Not covered by the tests: the three provider calls need keys and network access. The Claude call has been run live (above); the OpenAI and Gemini calls follow their documented APIs and are untested against the live services. The tests cover everything after the call (citation parsing, filtering, rate limiting, the UI path) with a fake provider and judge.
 
 ## Layout
 

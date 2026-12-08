@@ -21,7 +21,8 @@ Then two local filters, both required (filter_snippets):
 2. judge: the local chat model reads each remaining snippet with the
    question and keeps it only if it is about the same subject (not a
    namesake: Drake the bird, "the game" the sport) and helps answer the
-   question. The model's one-line reason is shown for every discard.
+   question, and rates its relevance 1-3; the snippet limit keeps the most
+   relevant. The model's one-line reason is shown for every discard.
 Kept snippets become extra sources labelled as web results; the answer
 prompt tells the model to prefer the Wikipedia sources.
 
@@ -44,12 +45,15 @@ from .config import Config
 
 PROVIDERS = {
     # name: (key variable, default model, label shown to visitors)
-    "anthropic": ("ANTHROPIC_API_KEY", "claude-opus-5-5", "Anthropic (Claude)"),
+    # Haiku for Anthropic: the job is finding and quoting pages, and every search
+    # result enters the context (60k input tokens on one test question).
+    "anthropic": ("ANTHROPIC_API_KEY", "claude-haiku-5-5", "Anthropic (Claude)"),
     "openai": ("OPENAI_API_KEY", "gpt-6.2-astra", "OpenAI (ChatGPT)"),
     "gemini": ("GEMINI_API_KEY", "gemini-4-hydrogen", "Google (Gemini)"),
 }
 # Reddit's terms forbid scraping and redistribution without written consent.
-BLOCKED_DOMAINS = ["reddit.com", "redd.it"]
+# Wikipedia is already the local corpus: web results from it only repeat it.
+BLOCKED_DOMAINS = ["reddit.com", "redd.it", "wikipedia.org"]
 MAX_SNIPPET_CHARS = 1200
 
 PROMPT = """Search the web for reliable sources on this question about hip-hop (1997-2009):
@@ -146,7 +150,10 @@ def _anthropic(cfg: Config, model: str, prompt: str) -> list[Snippet]:
     import anthropic
     client = anthropic.Anthropic()  # ANTHROPIC_API_KEY from the environment
     messages = [{"role": "user", "content": prompt}]
-    tools = [{"type": "web_search_20260318", "name": "web_search",
+    # The basic search tool, not web_search_20260318: that one filters results
+    # by running code and, tested here, often ended with an answer citing
+    # nothing. The local filter does the filtering anyway.
+    tools = [{"type": "web_search_20250305", "name": "web_search",
               "max_uses": cfg.web_max_searches, "blocked_domains": BLOCKED_DOMAINS}]
     request = dict(model=model, max_tokens=16000, tools=tools, output_config={"effort": "medium"},
                    betas=["server-side-fallback-2026-07-01"], fallbacks="default")
@@ -248,6 +255,8 @@ Keep a snippet only if BOTH hold:
 1. It is about the same subject as the question (the same artist, album, label or song in hip-hop),
    not a different person or thing with a similar name.
 2. It states something that helps answer the question.
+Rate every snippet's relevance: 3 = directly answers the question, 2 = supports an answer with a
+relevant fact, 1 = related to the subject but not to the question.
 Judge only from the snippet's text. Give a short reason for every decision."""
 
 JUDGE_SCHEMA = {
@@ -255,13 +264,15 @@ JUDGE_SCHEMA = {
     "properties": {"verdicts": {"type": "array", "items": {
         "type": "object",
         "properties": {"id": {"type": "integer"}, "keep": {"type": "boolean"},
+                       "relevance": {"type": "integer", "enum": [1, 2, 3]},
                        "reason": {"type": "string"}},
-        "required": ["id", "keep", "reason"]}}},
+        "required": ["id", "keep", "relevance", "reason"]}}},
     "required": ["verdicts"],
 }
 
 
-def judge(cfg: Config, question: str, subject: str | None, snippets: list[Snippet]) -> dict[int, tuple[bool, str]]:
+def judge(cfg: Config, question: str, subject: str | None,
+          snippets: list[Snippet]) -> dict[int, tuple[bool, str, int]]:
     """Ask the local chat model for keep/discard per snippet (structured JSON).
     Snippets the model doesn't return a verdict for are discarded."""
     if not snippets:
@@ -281,7 +292,8 @@ def judge(cfg: Config, question: str, subject: str | None, snippets: list[Snippe
     out = {}
     for v in verdicts:
         if isinstance(v, dict) and isinstance(v.get("id"), int) and 1 <= v["id"] <= len(snippets):
-            out[v["id"]] = (bool(v.get("keep")), str(v.get("reason", ""))[:300])
+            rel = v.get("relevance") if v.get("relevance") in (1, 2, 3) else 2
+            out[v["id"]] = (bool(v.get("keep")), str(v.get("reason", ""))[:300], rel)
     return out
 
 
@@ -303,10 +315,14 @@ def filter_snippets(cfg: Config, question: str, snippets: list[Snippet], names: 
             pending.append(s)
     if use_judge and pending:
         verdicts = judge_fn(cfg, question, subject, pending)
+        rel = {}
         for i, s in enumerate(pending, 1):
-            keep, reason = verdicts.get(i, (False, "no verdict from the local model"))
-            s.kept, s.reason = keep, reason
-            (kept if keep else discarded).append(s)
+            v = verdicts.get(i, (False, "no verdict from the local model"))
+            s.kept, s.reason = v[0], v[1]
+            rel[id(s)] = v[2] if len(v) > 2 else 2
+            (kept if s.kept else discarded).append(s)
+        # the limit keeps the most relevant, not the first the provider returned
+        kept.sort(key=lambda s: -rel[id(s)])
     else:
         for s in pending:
             s.kept, s.reason = True, "names the subject"
