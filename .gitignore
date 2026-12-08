@@ -11,3 +11,12 @@ data/*.json
 # Private notes, not for the repo
 CLAUDE.md
 decisions.md
+
+# Machine-local Claude Code settings (permission rules)
+.claude/settings.local.json
+
+# Never commit secrets or local environment files
+.env
+.env.*
+*.pem
+*.key
