@@ -12,7 +12,7 @@ Wikipedia ──ingest──> pages.jsonl ──chunk──> chunks.jsonl ──
 question ──embed──> nearest chunks ──> prompt with numbered sources ──> local LLM ──> answer with [n] citations
 ```
 
-- **ingest**: pulls every article linked from the "<year> in hip hop music" overview pages, keeps the albums, artists, producers and labels (decided by Wikipedia categories), and adds anything in `data/seeds.txt`. Each page gets a primary type and a `roles` list: someone who performs on their own records is an `artist` with `producer` as a secondary role; someone who only makes tracks for others is a `producer`. Album year, artist, producers and label come from category names. Everything fetched is cached in `data/cache.sqlite` with its Wikipedia revision id, so a re-run downloads only what is new. See [decisions.md](decisions.md) for why the rules are the way they are.
+- **ingest**: pulls every article linked from the "<year> in hip hop music" overview pages, keeps the albums, songs, artists, producers and labels (decided by Wikipedia categories), and adds anything in `data/seeds.txt`. Each page gets a primary type and a `roles` list: someone who performs on their own records is an `artist` with `producer` as a secondary role; someone who only makes tracks for others is a `producer`. Album and song year, artists, producers (and song writers) and label come from category names. Everything fetched is cached in `data/cache.sqlite` with its Wikipedia revision id, so a re-run downloads only what is new. See [decisions.md](decisions.md) for why the rules are the way they are.
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
 - **ask**: retrieves the top k chunks and has the model answer from those only, with citations.
@@ -65,7 +65,9 @@ Write your own questions in `eval/questions.jsonl`, one JSON object per line. `e
 {"id": "q01", "question": "How was Aquemini recorded?", "expected": ["Aquemini"]}
 ```
 
-`expected` holds exact Wikipedia article titles. If a title isn't in the index, eval prints a warning, so a typo doesn't look like a retrieval miss.
+`expected` holds exact Wikipedia article titles: the articles whose text actually contains the answer. If a title isn't in the index, eval prints a warning, so a typo doesn't look like a retrieval miss. An optional `answer` field holds the reference answer.
+
+Questions the corpus can't answer yet (the article isn't in it, or no article states the fact) go in `eval/questions.gaps.jsonl` with a `gap` note, so they measure coverage rather than counting as retrieval misses. Score them separately with `--questions eval/questions.gaps.jsonl`.
 
 ```bash
 python -m hiphop_rag eval --label baseline

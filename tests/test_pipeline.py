@@ -309,3 +309,28 @@ def test_credit_names_resolved_through_their_own_page():
     f = ingest.album_facts(cats, names=names)
     assert f["artists"] == ["Yasiin Bey", "Unknown Crew"]  # no page: heuristic keeps it
     assert f["labels"] == ["Quannum Projects"]
+
+
+def test_song_pages():
+    hot = ["2002 singles", "2002 songs", "Billboard Hot 100 number-one singles", "Nelly songs",
+           "Song recordings produced by the Neptunes", "Songs written by Pharrell Williams",
+           "Songs written by Nelly", "Universal Records singles", "Snap songs"]
+    assert ingest.classify(hot) == "song"
+    f = ingest.song_facts(hot, known_artists=frozenset({"Nelly"}),
+                          names={"Snap": ("none", None)})
+    assert f == {"year": 2002, "artists": ["Nelly"], "producers": ["the Neptunes"],
+                 "writers": ["Pharrell Williams", "Nelly"], "labels": ["Universal Records"]}
+    # Artist and album pages carry no dated song category.
+    assert ingest.classify(["1974 births", "Rappers from St. Louis"]) == "artist"
+    assert ingest.classify(["2002 albums", "Nelly albums"]) == "album"
+    # A song credit is performer evidence for a producer-role page.
+    r, ev = ingest.primary_roles("Pharrell Williams", ["American hip-hop record producers"],
+                                 frozenset({"Pharrell Williams"}), frozenset())
+    assert r[0] == "artist" and ev == ["album or song credit"]
+
+
+def test_song_year_and_style_categories():
+    changes = ["1992 songs", "1998 singles", "Tupac Shakur songs", "American protest songs"]
+    f = ingest.song_facts(changes, known_artists=frozenset({"Tupac Shakur"}))
+    assert f["year"] == 1998 and f["artists"] == ["Tupac Shakur"]
+    assert ingest.song_facts(["2005 songs", "American novelty songs", "Film theme songs"])["artists"] == []

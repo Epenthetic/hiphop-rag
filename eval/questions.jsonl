@@ -1,0 +1,24 @@
+{"id": "ex01", "question": "How was Aquemini recorded and who worked on the production?", "expected": ["Aquemini"]}
+{"id": "ex02", "question": "What was the background behind J Dilla making Donuts?", "expected": ["Donuts (album)"]}
+{"id": "ex03", "question": "Which album did Sean Combs release as Puff Daddy in 1997?", "expected": ["No Way Out (Puff Daddy album)"]}
+{"id": "ex04", "question": "How did critics react to The College Dropout?", "expected": ["The College Dropout"]}
+{"id": "ex05", "question": "What is the history of the Soulquarians collective?", "expected": ["Soulquarians"]}
+{"id": "ex06", "question": "How did Madlib and MF Doom end up working on Madvillainy?", "expected": ["Madvillainy"]}
+{"id": "ex07", "question": "What caused the delays before Clipse released Hell Hath No Fury?", "expected": ["Hell Hath No Fury (Clipse album)"]}
+{"id": "ex08", "question": "Where did crunk originate?", "expected": ["Crunk"]}
+{"id": "ex09", "question": "What was Chris Brown's first hit single?", "expected": ["Chris Brown"], "answer": "Run It!"}
+{"id": "ex10", "question": "Who sang the song, 'Because I got high?'", "expected": ["Afroman", "Because I Got High (album)"], "answer": "Afroman"}
+{"id": "ex11", "question": "Which rapper is the son of another popular rapper had there own show on Nickelodeon", "expected": ["Romeo Miller", "Master P"], "answer": "Lil' Romeo (Romeo Miller), son of Master P; the show was Romeo! (2002)"}
+{"id": "ex14", "question": "Which song, performed by D4l is an eponymously well-known candy", "expected": ["Laffy Taffy (song)", "D4L", "Down for Life (album)"], "answer": "Laffy Taffy"}
+{"id": "ex15", "question": "The beat for which track, made by Dr Dre was first played for Eminem during there first studio meeting", "expected": ["My Name Is"], "answer": "My Name Is"}
+{"id": "ex16", "question": "Which rapper who later had a falling out Lil Wayne, famously took Lil Wayne under his wing at 9 years old and treated him like a son", "expected": ["Lil Wayne", "Birdman (rapper)"], "answer": "Birdman (met Wayne in 1991, signed him to Cash Money at 11)"}
+{"id": "ex17", "question": "What artist did Jaime Foxx caloborate with created a major hit although Foxx did not expect much after the recoriding session", "expected": ["Slow Jamz", "Kanye West", "Jamie Foxx", "The College Dropout", "Twista"], "answer": "Kanye West, 'Slow Jamz' (with Twista)"}
+{"id": "ex18", "question": "What's Eminem's alternate persona?", "expected": ["Eminem"], "answer": "Slim Shady"}
+{"id": "ex19", "question": "Which famous rapper married Beyonce", "expected": ["Beyoncé"], "answer": "Jay-Z"}
+{"id": "ex20", "question": "Which artist duo released Ms. Jackson", "expected": ["Ms. Jackson", "Outkast", "Stankonia"], "answer": "Outkast"}
+{"id": "ex21", "question": "Hoy in Herre", "expected": ["Hot in Herre", "Nelly", "Nellyville"], "answer": "Nelly (\"Hot in Herre\", from Nellyville, 2002)"}
+{"id": "ex22", "question": "Who produced 'Frontin'", "expected": ["Frontin'", "Pharrell Williams"], "answer": "The Neptunes (Pharrell Williams and Chad Hugo); Pharrell's 2003 debut single, featuring Jay-Z"}
+{"id": "ex23", "question": "Which label signed soulja boy'", "expected": ["Soulja Boy"], "answer": "Collipark Music, an imprint of Interscope Records"}
+{"id": "ex24", "question": "When did Ciara release her first single", "expected": ["Ciara"], "answer": "\"Goodies\" featuring Petey Pablo, June 8, 2004"}
+{"id": "ex25", "question": "Get it Shawty and Southside", "expected": ["Lloyd (singer)"], "answer": "Lloyd"}
+{"id": "ex26", "question": "Oh Boy", "expected": ["Oh Boy (Cam'ron song)", "Cam'ron", "Come Home with Me", "Juelz Santana"], "answer": "Cam'ron featuring Juelz Santana (2002)"}

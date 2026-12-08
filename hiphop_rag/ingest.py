@@ -30,7 +30,8 @@ GENRE_WORDS = re.compile(r"\b(hip[ -]hop|rap|r&b|soul|rock|pop|funk|jazz|music|"
                          r"compilation|soundtrack|live|debut|video|horrorcore|sequel|"
                          r"remix|concept|covers?|tribute|mixtape|instrumental|"
                          r"plunderphonics|house|self-released|unreleased|split|duet|"
-                         r"awards?|prize|winning|registry|record label)\b", re.I)
+                         r"awards?|prize|winning|registry|record label|novelty|protest|"
+                         r"satirical|theme|disco)\b", re.I)
 # "1997 albums", "1997 debut albums", "1997 soundtrack albums", "1997 debut EPs".
 # Anchored on the release-type suffix: an unknown shape yields no year rather
 # than a wrong one (births, establishments and deaths also start with a year).
@@ -78,6 +79,10 @@ def roles(categories: list[str]) -> list[str]:
         found.append("producer")
     if not found and any(c.endswith((" albums", " eps")) for c in lower):
         found.append("album")
+    # Songs last, and only on a dated song category: artist and album pages
+    # don't carry "2002 songs" or "2003 debut singles".
+    if not found and any(SONG_YEAR_CAT.fullmatch(c) for c in categories):
+        found.append("song")
     return found
 
 
@@ -139,24 +144,80 @@ def album_facts(categories: list[str], known_labels: frozenset[str] = frozenset(
         elif m := re.fullmatch(r"Albums produced by (.+)", cat):
             facts["producers"].append(m.group(1))
         elif m := RELEASE_CAT.fullmatch(cat):
-            name = m.group(1)
-            if names and name in names:  # resolved through the name's own page
-                kind, canonical = names[name]
-                if kind == "artist":
-                    facts["artists"].append(canonical)
-                elif kind == "label":
-                    facts["labels"].append(canonical)
-            elif name in known_artists:
-                facts["artists"].append(name)
-            elif name in known_labels or label_name(name) in known_labels \
-                    or LABEL_WORDS.search(name):
-                facts["labels"].append(label_name(name))
-            elif not DECADE_OR_YEAR.match(name) and not GENRE_WORDS.search(name) \
-                    and " by " not in name and not name.startswith("Albums"):
-                facts["artists"].append(name)
+            kind, canonical = type_credit(m.group(1), known_labels, known_artists, names)
+            if kind:
+                facts[kind + "s"].append(canonical)
     for key in ("artists", "producers", "labels"):
         facts[key] = list(dict.fromkeys(facts[key]))  # "X albums" + "X EPs" -> once
     facts["year"] = min(years) if years else None
+    return facts
+
+
+def type_credit(name: str, known_labels: frozenset[str], known_artists: frozenset[str],
+                names: dict | None) -> tuple[str | None, str | None]:
+    """("artist" | "label" | None, canonical name) for a credit name taken from
+    an "<name> albums" or "<name> songs" category. Order: the name's own page
+    (names), then pages of this run, then label suffixes, then the genre-word
+    filter for names with no page at all."""
+    if names and name in names:
+        kind, canonical = names[name]
+        return (kind, canonical) if kind in ("artist", "label") else (None, None)
+    if name in known_artists:
+        return "artist", name
+    if name in known_labels or label_name(name) in known_labels or LABEL_WORDS.search(name):
+        return "label", label_name(name)
+    if not DECADE_OR_YEAR.match(name) and not GENRE_WORDS.search(name) \
+            and " by " not in name and not name.startswith(("Albums", "Songs")):
+        return "artist", name
+    return None, None
+
+
+# Song pages: "2002 songs", "2003 debut singles", "Nelly songs",
+# "Song recordings produced by the Neptunes", "Songs written by Nelly",
+# "Universal Records singles".
+SONG_YEAR_CAT = re.compile(r"((?:19|20)\d{2}) (?:[\w&'-]+ )*(?:songs|singles)")
+
+
+def song_credit_names(categories: list[str]) -> list[str]:
+    """Performer names from a song's "<name> songs" categories. Note that
+    cover versions also add "<name> songs" ("Frontin'" has "Jamie Cullum songs")."""
+    out = []
+    for cat in categories:
+        if SONG_YEAR_CAT.fullmatch(cat) or cat.startswith(("Songs ", "Song ")):
+            continue
+        if m := re.fullmatch(r"(.+) songs", cat):
+            out.append(m.group(1))
+    return out
+
+
+def song_facts(categories: list[str], known_labels: frozenset[str] = frozenset(),
+               known_artists: frozenset[str] = frozenset(),
+               names: dict | None = None) -> dict:
+    """Year, performers, producers, writers and label of a song, from its
+    categories, with performer names typed the same way as album credits."""
+    facts = {"year": None, "artists": [], "producers": [], "writers": [], "labels": []}
+    years, single_years = [], []
+    for cat in categories:
+        if m := SONG_YEAR_CAT.fullmatch(cat):
+            (single_years if cat.endswith("singles") else years).append(int(m.group(1)))
+        elif m := re.fullmatch(r"Song recordings produced by (.+)", cat):
+            facts["producers"].append(m.group(1))
+        elif m := re.fullmatch(r"Songs written by (.+)", cat):
+            facts["writers"].append(m.group(1))
+        elif m := re.fullmatch(r"(.+) singles", cat):
+            kind, canonical = type_credit(m.group(1), known_labels, frozenset(), names)
+            if kind == "label":
+                facts["labels"].append(canonical)
+    for name in song_credit_names(categories):
+        kind, canonical = type_credit(name, known_labels, known_artists, names)
+        if kind == "artist":
+            facts["artists"].append(canonical)
+    for key in ("artists", "producers", "writers", "labels"):
+        facts[key] = list(dict.fromkeys(facts[key]))
+    # Release year: "YYYY singles" when there is one. "YYYY songs" can be the
+    # recording year (2Pac's "Changes": 1992 songs, 1998 singles).
+    pool = single_years or years
+    facts["year"] = min(pool) if pool else None
     return facts
 
 
@@ -181,7 +242,7 @@ def performer_evidence(title: str, categories: list[str], credited: frozenset[st
     """
     found = []
     if title in credited or label_name(title) in credited:
-        found.append("album credit")
+        found.append("album or song credit")
     if title in discography:
         found.append("own albums/songs category")
     for cat in categories:
@@ -243,6 +304,7 @@ def classify_candidates(wiki, candidates: list[str], seeds: list[str]) -> Plan:
     # own page (following redirects, so "Mos Def" -> "Yasiin Bey") and type
     # it with the same rules. Replaces guessing from the words in the name.
     raw = {n for t, r in first.items() if r == ["album"] for n in credit_names(cats[t])}
+    raw |= {n for t, r in first.items() if r == ["song"] for n in song_credit_names(cats[t])}
     # Names with a label suffix stay labels without a lookup: a label's page
     # can redirect to its group's ("D-Block Records" -> "The Lox").
     unknown = sorted(n for n in raw if n not in known_artists and n not in known_labels
@@ -262,8 +324,12 @@ def classify_candidates(wiki, candidates: list[str], seeds: list[str]) -> Plan:
         else:
             names[n] = ("none", None)
 
-    credited = frozenset(a for t, r in first.items() if r == ["album"]
-                         for a in album_facts(cats[t], known_labels, known_artists, names)["artists"])
+    # Performer credits on albums and songs: the evidence for D3's bar.
+    credited = frozenset(
+        [a for t, r in first.items() if r == ["album"]
+         for a in album_facts(cats[t], known_labels, known_artists, names)["artists"]]
+        + [a for t, r in first.items() if r == ["song"]
+           for a in song_facts(cats[t], known_labels, known_artists, names)["artists"]])
 
     # Producer-role pages with no evidence yet: ask whether Wikipedia has a
     # discography category for them. One request per 50 probes, cached.
@@ -369,6 +435,8 @@ def run(cfg: Config, limit: int | None = None, refresh: bool = False) -> None:
                 record["performer_evidence"] = evidence
             if found[0] == "album":
                 record.update(album_facts(categories, known_labels, known_artists, names))
+            elif found[0] == "song":
+                record.update(song_facts(categories, known_labels, known_artists, names))
             out.write(json.dumps(record, ensure_ascii=False) + "\n")
             written += 1
             if i % 250 == 0:

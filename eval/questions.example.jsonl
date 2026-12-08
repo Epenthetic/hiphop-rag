@@ -1,8 +1,26 @@
-{"id": "ex01", "question": "How was Aquemini recorded and who worked on the production?", "expected": ["Aquemini"]}
-{"id": "ex02", "question": "What was the background behind J Dilla making Donuts?", "expected": ["Donuts (album)"]}
+{"id": "ex01", "question": "How was Aquemini recorded and who worked on the production?", "expected": ["primarily in Atlanta at Bobby Brown's Bosstown Recording Studios and Doppler Studios between 1996 and 1998, with production led by OutKast—specifically André 3000, Big Boi, and Mr. DJ (as Earthtone III)—alongside Organized Noize and Donny Mathis"]}
+{"id": "ex02", "question": "What was the background behind J Dilla making Donuts?", "expected": ["J Dilla (James Dewitt Yancey) created Donuts during a period of severe health decline from lupus and thrombotic thrombocytopenic purpura (TTP), releasing it on February 7, 2006—his 32nd birthday and just three days before his death. The 31-track instrumental album is famous for its short, loop-based beats, off-grid swing, and circular structure that flows from its final track back into its firs"]}
 {"id": "ex03", "question": "Which album did Sean Combs release as Puff Daddy in 1997?", "expected": ["No Way Out (Puff Daddy album)"]}
-{"id": "ex04", "question": "How did critics react to The College Dropout?", "expected": ["The College Dropout"]}
-{"id": "ex05", "question": "What is the history of the Soulquarians collective?", "expected": ["Soulquarians"]}
-{"id": "ex06", "question": "How did Madlib and MF Doom end up working on Madvillainy?", "expected": ["Madvillainy"]}
+{"id": "ex04", "question": "How did critics react to The College Dropout?", "expected": ["It was praised highly and received 10 Grammy nominations."]}
+{"id": "ex05", "question": "What is the history of the Soulquarians collective?", "expected": ["The Soulquarians were a loose, rotating collective of soul, hip-hop, and jazz musicians active in the late 1990s and early 2000s, centered around Electric Lady Studios in New York City. They never released a group album under one name, yet their overlapping sessions reshaped modern soul and hip-hop."]}
+{"id": "ex06", "question": "How did Madlib and MF Doom end up working on Madvillainy?", "expected": [" Madlib named MF Doom as a dream collaborator in a Los Angeles Times interview and sent him beats, leading DOOM to fly to Los Angeles and click with him right away."]}
 {"id": "ex07", "question": "What caused the delays before Clipse released Hell Hath No Fury?", "expected": ["Hell Hath No Fury (Clipse album)"]}
-{"id": "ex08", "question": "Where did crunk originate?", "expected": ["Crunk"]}
+{"id": "ex08", "question": "Where did crunk originate?", "expected": ["emerged in the late 1980s and 1990s from Southern nightclubs and strip clubs—especially in Memphis and Atlanta—built on heavy bass, drum machines, and rowdy, high-energy party vibes."]}
+{"id": "ex09", "question": "What was Chris Brown's first hit single?", "expected": ["Run it"]}
+{"id": "ex10", "question": "Who sang the song, 'Because I got high?'", "expected": ["Afroman)"]}
+{"id": "ex11", "question": "Which rapper is the son of another popular rapper had there own show on Nickelodeon", "expected": ["Romeo/Lil Romeo"]}
+{"id": "ex12", "question": "What's the significance of the area code: '313'?", "expected": ["313 is an area code used and Detroid and was popularized through its reference in 8 Mile by eminem"]}
+{"id": "ex13", "question": "What major factor contributed to G-Unit's success accoriding to 50 cent?", "expected": ["50 cent stated in an interview that he refused to release his second album until being allowed to release one with G-Unit. This allowed the group to gain popularity and lead and also spawned members solo careers in the upcoming years."]}
+{"id": "ex14", "question": "Which song, performed by D4l is an eponymously well-known candy", "expected": ["Laffy Taffy"]}
+{"id": "ex15", "question": "The beat for which track, made by Dr Dre was first played for Eminem during there first studio meeting", "expected": ["My Name Is"]}
+{"id": "ex16", "question": "Which rapper who later had a falling out Lil Wayne, famously took Lil Wayne under his wing at 9 years old and treated him like a son", "expected": ["Birdman"]}
+{"id": "ex17", "question": "What artist did Jaime Foxx caloborate with created a major hit although Foxx did not expect much after the recoriding session", "expected": ["Kanye West and the song is titled, 'Slow Jamz."]}
+{"id": "ex18", "question": "What's Eminem's alternate persona?", "expected": ["Slim Shady"]}
+{"id": "ex19", "question": "Which famous rapper married Beyonce", "expected": ["Jay Z"]}
+{"id": "ex20", "question": "Which artist duo released Ms. Jackson", "expected": ["Outkast"]}
+{"id": "ex21", "question": "Hoy in Herre", "expected": ["Nelly"]}
+{"id": "ex22", "question": "Who produced 'Frontin'", "expected": ["The Neptunes"]}
+{"id": "ex23", "question": "Which label signed soulja boy'", "expected": ["Collipark Music"]}
+{"id": "ex24", "question": "When did Ciara release her first single", "expected": ["'Goodie' featuring Petey Pablo, on June 8, 2004"]}
+{"id": "ex25", "question": "Get it Shawty and Southside", "expected": ["Lloyd"]}
+{"id": "ex26", "question": "Oh Boy", "expected": ["Cam'ron featuring Juelz Santana"]}
