@@ -20,6 +20,7 @@ STATIC = {"/": ("web.html", "text/html; charset=utf-8"),
           "/app.js": ("web.js", "text/javascript; charset=utf-8")}
 MAX_BODY = 4096          # bytes; a question is a sentence
 MAX_QUESTION = 500       # characters
+LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
 
 def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, router) -> dict:
@@ -57,13 +58,31 @@ def make_handler(cfg: Config):
         def _json(self, code: int, obj: dict) -> None:
             self._send(code, json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8")
 
+        def _host_ok(self) -> bool:
+            """On a loopback bind, accept only requests addressed to this
+            machine by name. A page on another site that rebinds its own
+            hostname to 127.0.0.1 (DNS rebinding) sends its hostname here and
+            is refused."""
+            host, port = self.server.server_address[:2]
+            if host not in LOOPBACK:
+                return True
+            allowed = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+            if self.headers.get("Host", "").lower() in allowed:
+                return True
+            self._json(403, {"error": "unexpected Host header"})
+            return False
+
         def do_GET(self) -> None:
+            if not self._host_ok():
+                return
             if self.path in files:
                 self._send(200, *files[self.path])
             else:
                 self._json(404, {"error": "not found"})
 
         def do_POST(self) -> None:
+            if not self._host_ok():
+                return
             if self.path != "/api/ask":
                 return self._json(404, {"error": "not found"})
             if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
@@ -91,6 +110,9 @@ def make_handler(cfg: Config):
 
 
 def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8000) -> None:
+    if host not in LOOPBACK:
+        print(f"Warning: binding {host} makes the UI reachable from other machines, "
+              "with no authentication.")
     server = HTTPServer((host, port), make_handler(cfg))
     print(f"Serving on http://{host}:{port}  (Ctrl+C to stop)")
     try:

@@ -70,7 +70,7 @@ python -m hiphop_rag index
 python -m hiphop_rag serve            # http://127.0.0.1:8000, --port to change
 ```
 
-One page: type a question, get the answer with each `[n]` linked to its source, the route the router chose, and the sources with their article links and retrieved text. "sources only" skips the model. The server uses only the Python standard library, listens on 127.0.0.1 (not the network) unless `--host` says otherwise, answers one request at a time, and unloads the chat model when stopped. The page builds everything with `textContent`, so article or model text is never parsed as HTML, and a Content-Security-Policy header allows only its own script.
+One page: type a question, get the answer with each `[n]` linked to its source, the route the router chose, and the sources with their article links and retrieved text. "sources only" skips the model. The server uses only the Python standard library, listens on 127.0.0.1 (not the network) unless `--host` says otherwise, refuses requests whose Host header names another site (DNS rebinding), answers one request at a time, and unloads the chat model when stopped. The page builds everything with `textContent`, so article or model text is never parsed as HTML, and a Content-Security-Policy header allows only its own script.
 
 ## Evaluation
 

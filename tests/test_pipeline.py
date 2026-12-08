@@ -559,6 +559,12 @@ def test_web_ui_serves_page_and_answers_retrieve_only(cfg):
         assert post(b"question=x", "application/x-www-form-urlencoded")[0] == 415
         assert post(json.dumps({"question": "x" * 501}).encode())[0] == 400
         assert post(b"{not json")[0] == 400
+        rebound = urllib.request.Request(base + "/", headers={"Host": "attacker.example:80"})
+        try:
+            urllib.request.urlopen(rebound)
+            assert False, "foreign Host header accepted"
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
     finally:
         server.shutdown()
         server.server_close()
