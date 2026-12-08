@@ -18,7 +18,7 @@ question ──embed──> nearest chunks ──> prompt with numbered sources 
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
 - **ask**: retrieves the top k chunks and has the model answer from those only, with citations. `--retriever vector|bm25|hybrid` picks the search method.
-- **eval**: measures whether the right article comes back for each question in your question set (hit@1/3/5/10 and MRR, by chunk rank and by article rank). Each run is saved to `eval/results/` with the settings used.
+- **eval**: measures whether the right article comes back for each question in your question set (hit@1/3/5/10 and MRR, by chunk rank and by article rank). Each run is saved to `eval/results/` with the settings used. `--context` checks whether answer strings reach the model; `--answers` generates answers and scores them (see Answer quality).
 
 ## Setup
 
@@ -121,13 +121,13 @@ Reranking (`RERANK=1`): a cross-encoder, bge-reranker-base as an int8 ONNX model
 
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `ROUTER`, `CHAT_CTX`, `CHAT_THINK`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `ROUTER`, `CHAT_CTX`, `CHAT_THINK`, `CHAT_SEED`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 
 ## GPU and gaming
 
-Ollama unloads a model after about 5 minutes idle. To free VRAM right away: `ollama stop llama3.1:8b`, or quit Ollama.
+Ollama unloads a model after about 5 minutes idle. `eval --answers` unloads the chat model as soon as it finishes. To free VRAM right away otherwise: `ollama stop qwen3.5:4b`, or quit Ollama.
 
 ## Tests
 
@@ -158,6 +158,33 @@ Measured with `eval --context --questions eval/credits.jsonl`: whether the answe
 
 These questions were written after the database was built, so they show the gap it fills rather than general coverage. On the 43 retrieval questions, the router sends 8 to the database; one of those (a question about the beat Dr. Dre played for Eminem) is a false positive.
 
+## Answer quality
+
+`eval --answers [--model M]` runs the full pipeline (router, retrieval, generation) and scores each answer against gold strings, without an LLM judge:
+
+- **correct**: every gold string appears in the answer, and the answer doesn't decline. Strings are compared after lowercasing and accent folding.
+- **supported**: every gold string the answer states is in a source it cites.
+- **abstain**: on questions the corpus can't answer, the model says so.
+- **invalid citation**: a citation number past the end of the source list.
+
+Question sets: `eval/answers.jsonl` (30 short-answer questions plus 8 the corpus can't answer), `eval/answers_hard.jsonl` (19 questions on exact figures, dates, album order and two-step lookups) and `eval/credits.jsonl` (20 credit questions). Every gold string was checked against the article text. Generation uses a fixed seed (`CHAT_SEED`), so a repeated run gives the same answers.
+
+The automatic score can't read meaning: an answer that says "no Outkast album won Album of the Year" contains the album name and passes. So every answer was also read by hand. Results (2026-12-08, vector retrieval with aliases and the router, k=6):
+
+| | basic (30) | hard (19) | credits (20) | declined unanswerable (8) | mean seconds per answer |
+|---|---|---|---|---|---|
+| qwen3.5:4b, automatic | 0.93 | 0.95 | 0.90 | 8/8 | 3.1–5.4 |
+| qwen3.5:4b, reviewed | 0.90 | 0.89 | 0.90 | 8/8 | |
+| qwen3.5:9b, automatic | 0.97 | 0.89 | 0.90 | 8/8 | 3.7–5.3 |
+| qwen3.5:9b, reviewed | 0.93 | 0.89 | 0.90 | 8/8 | |
+
+Mean seconds include loading the model for the first question. Reviewed totals: 4B 62 of 69, 9B 63 of 69. On this set the 9B model is not measurably better, so the 4B stays the default (it also leaves VRAM free). No answer cited a source that doesn't exist, and neither model answered an unanswerable question.
+
+The failures, by cause:
+- **Retrieval** (both models): the source saying *Stankonia* preceded *Speakerboxxx/The Love Below* was not in the top 6; "Dave Cooley" was routed to Coolio pages.
+- **The sources don't say** (both models declined, which is faithful): who produced *most* of *Madvillainy*; which album "Ether" is on. 4B then guessed the album.
+- **Generation**: both models said no Outkast album won Album of the Year while their source said *Speakerboxxx/The Love Below* did, and both missed Organized Noize as producers of *Aquemini*. 4B also claimed a second Lil Wayne album sold a million in its first week, citing a Plies album that sold 214,902.
+
 ## Layout
 
 ```
@@ -175,7 +202,7 @@ hiphop_rag/
   credits.py    credits database from article wikitext, and its queries
   router.py     sends credit questions to the database, the rest to retrieval
   answer.py     prompt and generation
-  evaluate.py   retrieval metrics
+  evaluate.py   retrieval, context and answer metrics
 data/seeds.txt  extra articles to always include
 eval/           question sets and saved results
 tests/          offline tests
