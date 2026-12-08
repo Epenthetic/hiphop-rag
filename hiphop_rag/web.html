@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hiphop-rag</title>
+<style>
+  :root { color-scheme: light dark; --muted: #777; --line: #8884; --accent: #c0392b; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .2rem; }
+  p.sub { color: var(--muted); margin: 0 0 1.2rem; font-size: .9rem; }
+  form { display: flex; gap: .5rem; flex-wrap: wrap; }
+  input[type=text] { flex: 1 1 20rem; font: inherit; padding: .5rem .6rem; }
+  button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
+  label { color: var(--muted); font-size: .9rem; align-self: center; }
+  #status { color: var(--muted); margin: 1rem 0 .5rem; min-height: 1.5em; font-size: .9rem; }
+  #answer { white-space: pre-wrap; padding: .8rem 1rem; border-left: 3px solid var(--accent); }
+  #answer:empty { display: none; }
+  #answer a, .src .n { color: var(--accent); text-decoration: none; font-weight: 600; }
+  ol { padding: 0; list-style: none; }
+  .src { border-top: 1px solid var(--line); padding: .6rem 0; }
+  .src:target { background: #c0392b18; }
+  .src .meta { font-size: .85rem; color: var(--muted); }
+  details summary { cursor: pointer; font-size: .85rem; color: var(--muted); }
+  details div { white-space: pre-wrap; font-size: .9rem; margin-top: .3rem; }
+</style>
+</head>
+<body>
+<h1>hiphop-rag</h1>
+<p class="sub">Questions about hip-hop, 1997–2009, answered from Wikipedia with citations.</p>
+<form id="f">
+  <input id="q" type="text" maxlength="500" autocomplete="off" autofocus
+         placeholder="Who produced Aquemini?">
+  <button type="submit">Ask</button>
+  <label><input id="ro" type="checkbox"> sources only</label>
+</form>
+<div id="status"></div>
+<div id="answer"></div>
+<ol id="sources"></ol>
+<script src="/app.js"></script>
+</body>
+</html>

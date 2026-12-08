@@ -18,6 +18,7 @@ question ──embed──> nearest chunks ──> prompt with numbered sources 
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
 - **ask**: retrieves the top k chunks and has the model answer from those only, with citations. `--retriever vector|bm25|hybrid` picks the search method.
+- **serve**: a local web page for asking questions (see Web UI).
 - **eval**: measures whether the right article comes back for each question in your question set (hit@1/3/5/10 and MRR, by chunk rank and by article rank). Each run is saved to `eval/results/` with the settings used. `--context` checks whether answer strings reach the model; `--answers` generates answers and scores them (see Answer quality).
 
 ## Setup
@@ -62,6 +63,14 @@ python -m hiphop_rag index
 `ingest` rewrites `pages.jsonl` from the cache on every run, so changes to the classification rules apply without downloading again. `--limit N` writes a sample of N kept pages spread evenly over `seeds.txt` and every year, evenly spaced within each year's list (the same sample every time). `--refresh` checks every cached page's revision id against Wikipedia (one request per 50 pages) and refetches only the pages that changed.
 
 `--retrieve-only` shows what the model would see without calling it. Use it first whenever an answer looks wrong: most bad answers come from bad retrieval.
+
+### Web UI
+
+```bash
+python -m hiphop_rag serve            # http://127.0.0.1:8000, --port to change
+```
+
+One page: type a question, get the answer with each `[n]` linked to its source, the route the router chose, and the sources with their article links and retrieved text. "sources only" skips the model. The server uses only the Python standard library, listens on 127.0.0.1 (not the network) unless `--host` says otherwise, answers one request at a time, and unloads the chat model when stopped. The page builds everything with `textContent`, so article or model text is never parsed as HTML, and a Content-Security-Policy header allows only its own script.
 
 ## Evaluation
 
@@ -202,6 +211,7 @@ hiphop_rag/
   credits.py    credits database from article wikitext, and its queries
   router.py     sends credit questions to the database, the rest to retrieval
   answer.py     prompt and generation
+  web.py        local web UI server (web.html, web.js)
   evaluate.py   retrieval, context and answer metrics
 data/seeds.txt  extra articles to always include
 eval/           question sets and saved results

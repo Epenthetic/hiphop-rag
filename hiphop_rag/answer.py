@@ -66,20 +66,24 @@ def generate(cfg: Config, messages: list[dict]) -> str:
     return "(No answer: the model returned an empty reply twice.)"
 
 
+def how_found(h: dict) -> str:
+    """Where a source came from and its score, for display."""
+    m = h["metadata"]
+    if m.get("kind") == "credits":
+        return "credits database"
+    if "rerank" in h:
+        return f"rerank {h['rerank']:.2f}"
+    if "rrf" in h:
+        return f"rrf {h['rrf']:.4f}"
+    if "score" in h:
+        return f"bm25 {h['score']:.2f}"
+    return f"distance {h['distance']:.3f}"
+
+
 def print_sources(hits: list[dict]) -> None:
     for n, h in enumerate(hits, 1):
         m = h["metadata"]
-        if m.get("kind") == "credits":
-            how = "credits database"
-        elif "rerank" in h:
-            how = f"rerank {h['rerank']:.2f}"
-        elif "rrf" in h:
-            how = f"rrf {h['rrf']:.4f}"
-        elif "score" in h:
-            how = f"bm25 {h['score']:.2f}"
-        else:
-            how = f"distance {h['distance']:.3f}"
-        print(f"  [{n}] {m['title']} > {m['section']}  ({how})  {m['url']}")
+        print(f"  [{n}] {m['title']} > {m['section']}  ({how_found(h)})  {m['url']}")
 
 
 def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:

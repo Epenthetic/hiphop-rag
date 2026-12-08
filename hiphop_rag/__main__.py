@@ -33,6 +33,11 @@ def main() -> None:
                    help="show retrieved chunks without calling the LLM")
     s.add_argument("--retriever", choices=RETRIEVERS, help=f"default {CFG.retriever}")
 
+    s = sub.add_parser("serve", help="local web UI")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--host", default="127.0.0.1",
+                   help="interface to bind; the default keeps it on this machine")
+
     s = sub.add_parser("eval", help="measure retrieval against a question set")
     s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
     s.add_argument("--label", default="", help="name for this run, e.g. 'chunk200'")
@@ -64,6 +69,9 @@ def main() -> None:
     elif args.cmd == "ask":
         from . import answer
         answer.run(cfg, args.question, args.k, args.retrieve_only)
+    elif args.cmd == "serve":
+        from . import web
+        web.serve(cfg, args.host, args.port)
     elif args.cmd == "eval":
         from . import evaluate
         if args.answers:

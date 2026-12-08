@@ -524,3 +524,41 @@ def test_check_answer_declining_is_not_correct():
     r = check_answer("Madlib is credited with beats [1], but the sources do not say who produced most of it.",
                      src, ["Madlib"], "all")
     assert r["refused"] and not r["correct"]
+
+
+def test_web_ui_serves_page_and_answers_retrieve_only(cfg):
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import HTTPServer
+    from hiphop_rag import web
+    cfg = replace(cfg, router=False, aliases=False)
+    chunk.run(cfg)
+    store.run_index(cfg)
+    server = HTTPServer(("127.0.0.1", 0), web.make_handler(cfg))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def post(body, ctype="application/json"):
+        req = urllib.request.Request(base + "/api/ask", data=body, headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+    try:
+        with urllib.request.urlopen(base + "/") as r:
+            assert b"<script src=\"/app.js\">" in r.read()
+            assert "script-src 'self'" in r.headers["Content-Security-Policy"]
+        with urllib.request.urlopen(base + "/app.js") as r:
+            assert b"textContent" in r.read()
+        code, data = post(json.dumps({"question": "label founded by brothers selling mixtapes",
+                                      "retrieve_only": True}).encode())
+        assert code == 200 and data["answer"] is None
+        assert data["sources"][0]["title"] == "Test Label Records" and data["sources"][0]["n"] == 1
+        assert post(b"question=x", "application/x-www-form-urlencoded")[0] == 415
+        assert post(json.dumps({"question": "x" * 501}).encode())[0] == 400
+        assert post(b"{not json")[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
