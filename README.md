@@ -2,7 +2,7 @@
 
 Question answering over Wikipedia articles on hip-hop from 1997 to 2009, using retrieval-augmented generation (RAG). Everything runs locally: Ollama for embeddings and generation, Chroma for vector search.
 
-Phase 1 is plain vector retrieval with a retrieval evaluation harness. Phase 2 has started: BM25 keyword search and a hybrid of the two are available, but vector search stays the default because hybrid did not beat it on the current question set (see Retrieval modes). Still to come: alias handling, reranking, and a structured credits database with query routing.
+Phase 1 is plain vector retrieval with a retrieval evaluation harness. Phase 2 has started: BM25 keyword search and a hybrid of the two are available, but vector search stays the default because hybrid did not beat it on the 43-question set (see Retrieval modes). Still to come: alias handling, reranking, and a structured credits database with query routing.
 
 ## How it works
 
@@ -78,7 +78,7 @@ Aim for 40–50 questions, and deliberately include the cases you expect to be h
 - aliases (Puff Daddy / P. Diddy / Diddy, Jay Dee / J Dilla, Mos Def / Yasiin Bey)
 - titles that are ordinary phrases ("The Blueprint", "Things Fall Apart"), compared with distinctive ones ("Aquemini")
 - questions that need two articles ("Which producers worked on both X and Y?")
-- questions whose answer is only in a Personnel section
+- questions whose answer is only in a Personnel section (check the section has text first: the extracts API returns about half of them as empty headings)
 
 Change one setting at a time and give each run a label, so you can compare results:
 
@@ -98,15 +98,15 @@ CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag eval --lab
 - `bm25`: keyword search, written out in `hiphop_rag/bm25.py` (k1 1.5, b 0.75). It indexes each chunk's "Title > Section" prefix plus text. The index is built from `data/chunks.jsonl` on first use (about 3 s) and cached in `data/bm25.pkl` until the chunks change.
 - `hybrid`: the top `FUSION_DEPTH` (default 50) from each, merged with Reciprocal Rank Fusion: each chunk scores the sum of 1/(60 + rank) over the lists it appears in. RRF uses ranks only, so BM25 scores and cosine distances never have to be put on one scale.
 
-Results on the 24-question set (2026-12-07):
+Results on the 43-question set (2026-12-07):
 
 | Retriever | hit@1 | hit@5 | hit@10 | MRR |
 |---|---|---|---|---|
-| vector | 0.83 | 0.92 | 0.92 | 0.87 |
-| bm25 | 0.54 | 0.88 | 0.96 | 0.69 |
-| hybrid | 0.83 | 0.88 | 0.92 | 0.86 |
+| vector | 0.84 | 0.95 | 0.95 | 0.89 |
+| bm25 | 0.63 | 0.91 | 0.98 | 0.76 |
+| hybrid | 0.84 | 0.93 | 0.95 | 0.89 |
 
-Hybrid moved one question up (rank 3 to 1) and one down (rank 1 to 9). Vector search already puts the right article first on 21 of 24 questions, so the set has little room to show a gain. It needs more questions that hinge on exact words (nicknames, bare song titles) before hybrid can be judged.
+Hybrid moved three questions up (an alias query, "Jay Dee's debut solo album", went from rank 4 to 1) and three down, so it is not the default. RRF fuses chunks, not articles: a chunk ranked first by one method and missing from the other can lose to chunks both rank around 30th.
 
 ## Settings
 
