@@ -5,6 +5,7 @@ from .config import Config
 from .retrieve import Retriever
 
 SYSTEM_PROMPT = """You answer questions about hip-hop using only the numbered sources provided.
+Some sources are credit lists taken from the articles' track listings and personnel sections.
 
 Rules:
 - Use only facts stated in the sources. If they don't answer the question, say so plainly and stop.
@@ -16,6 +17,25 @@ Rules:
 def retrieve(cfg: Config, question: str, k: int | None = None,
              where: dict | None = None) -> list[dict]:
     return Retriever(cfg).search(question, k or cfg.top_k, where)
+
+
+def gather(cfg: Config, question: str, k: int | None = None,
+           retriever: Retriever | None = None, router=None) -> tuple[str, list[dict]]:
+    """(route, sources). Without the router every question is "rag"."""
+    k = k or cfg.top_k
+    retriever = retriever or Retriever(cfg)
+    if not cfg.router:
+        return "rag", retriever.search(question, k)
+    from . import credits
+    from .router import Router
+    router = router or Router(cfg)
+    r = router.route(question)
+    facts = credits.facts(credits.connect(cfg), r) if r.route != "rag" else []
+    if r.route == "sql" and facts:
+        return "sql", facts
+    if r.route == "both" and facts:
+        return "both", facts + retriever.search(question, max(k - len(facts), 3))
+    return "rag", retriever.search(question, k)
 
 
 def build_messages(question: str, hits: list[dict]) -> list[dict]:
@@ -30,17 +50,24 @@ def build_messages(question: str, hits: list[dict]) -> list[dict]:
 
 def generate(cfg: Config, messages: list[dict]) -> str:
     r = requests.post(cfg.ollama_url.rstrip("/") + "/api/chat",
-                      json={"model": cfg.chat_model, "messages": messages,
-                            "stream": False, "options": {"temperature": 0.1}},
+                      json={"model": cfg.chat_model, "messages": messages, "stream": False,
+                            "think": cfg.chat_think,
+                            "options": {"temperature": 0.1, "num_ctx": cfg.chat_ctx}},
                       timeout=600)
     r.raise_for_status()
-    return r.json()["message"]["content"]
+    data = r.json()
+    content = data["message"]["content"].strip()
+    if not content and data.get("done_reason") == "length":
+        return "(No answer: the model ran out of context. Raise CHAT_CTX or lower -k.)"
+    return content
 
 
 def print_sources(hits: list[dict]) -> None:
     for n, h in enumerate(hits, 1):
         m = h["metadata"]
-        if "rerank" in h:
+        if m.get("kind") == "credits":
+            how = "credits database"
+        elif "rerank" in h:
             how = f"rerank {h['rerank']:.2f}"
         elif "rrf" in h:
             how = f"rrf {h['rrf']:.4f}"
@@ -56,7 +83,9 @@ def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:
     searched = retriever.rewrite(question)
     if searched != question:
         print(f"Searching: {searched}")
-    hits = retriever.search(question, k or cfg.top_k)
+    route, hits = gather(cfg, question, k, retriever)
+    if cfg.router:
+        print(f"Route: {route}")
     if not hits:
         print("Index is empty. Run index first.")
         return

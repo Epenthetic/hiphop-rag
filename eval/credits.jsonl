@@ -1,0 +1,20 @@
+{"id": "cr01", "question": "Who produced Aquemini?", "answers": ["Organized Noize", "Outkast"], "match": "all", "route": "sql"}
+{"id": "cr02", "question": "Who produced Takeover on The Blueprint?", "answers": ["Kanye West"], "match": "all", "route": "sql"}
+{"id": "cr03", "question": "Who played bass guitar on Aquemini?", "answers": ["Chanz", "LaMarquis Mark Jefferson", "Skinny Miracles"], "match": "any", "route": "sql"}
+{"id": "cr04", "question": "Who played the kalimba on Aquemini?", "answers": ["Andre 3000"], "match": "all", "route": "sql"}
+{"id": "cr05", "question": "Who mixed The Blueprint?", "answers": ["Young Guru", "Jimmy Douglass"], "match": "any", "route": "sql"}
+{"id": "cr06", "question": "Who is featured on Skew It on the Bar-B?", "answers": ["Raekwon"], "match": "all", "route": "sql"}
+{"id": "cr07", "question": "Who produced Ms. Fat Booty?", "answers": ["Ayatollah"], "match": "all", "route": "sql"}
+{"id": "cr08", "question": "Who did the scratches on Black on Both Sides?", "answers": ["Etch-A-Sketch"], "match": "all", "route": "sql"}
+{"id": "cr09", "question": "Who mixed and mastered Madvillainy?", "answers": ["Dave Cooley"], "match": "all", "route": "sql"}
+{"id": "cr10", "question": "Who were the executive producers of Get Rich or Die Tryin'?", "answers": ["Dr. Dre", "Eminem"], "match": "all", "route": "sql"}
+{"id": "cr11", "question": "Who wrote Ms. Jackson?", "answers": ["David Sheats"], "match": "all", "route": "sql"}
+{"id": "cr12", "question": "Who produced Ms. Jackson?", "answers": ["Earthtone III"], "match": "all", "route": "sql"}
+{"id": "cr13", "question": "Who produced Grindin'?", "answers": ["Neptunes"], "match": "all", "route": "sql"}
+{"id": "cr14", "question": "Who wrote Hot in Herre?", "answers": ["Chuck Brown"], "match": "all", "route": "sql"}
+{"id": "cr15", "question": "Which albums did Kanye West and Just Blaze both produce on?", "answers": ["The Blueprint", "Kingdom Come"], "match": "any", "route": "sql"}
+{"id": "cr16", "question": "Who played keyboards on Old Time's Sake?", "answers": ["Mark Batson", "Dawaun Parker", "Trevor Lawrence"], "match": "any", "route": "sql"}
+{"id": "cr17", "question": "Who played guitar on Black on Both Sides?", "answers": ["Johnny Why"], "match": "all", "route": "sql"}
+{"id": "cr18", "question": "Who is featured on The Next Episode?", "answers": ["Snoop Dogg"], "match": "all", "route": "sql"}
+{"id": "cr19", "question": "Who co-produced In da Club?", "answers": ["Mike Elizondo"], "match": "all", "route": "sql"}
+{"id": "cr20", "question": "What albums did Dave Cooley work on?", "answers": ["Madvillainy", "Donuts"], "match": "any", "route": "sql"}

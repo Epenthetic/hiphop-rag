@@ -2,7 +2,7 @@
 
 Question answering over Wikipedia articles on hip-hop from 1997 to 2009, using retrieval-augmented generation (RAG). Everything runs locally: Ollama for embeddings and generation, Chroma for vector search.
 
-Phase 1 is plain vector retrieval with a retrieval evaluation harness. Phase 2 has started: BM25 keyword search and a hybrid of the two are available, but vector search stays the default because hybrid did not beat it on the 43-question set (see Retrieval modes). Still to come: alias handling, reranking, and a structured credits database with query routing.
+Retrieval is vector search with alias expansion from Wikipedia redirects; BM25, hybrid fusion and a cross-encoder reranker are implemented and measured but off by default (see Retrieval modes). Credit questions (who produced, wrote, played, mixed) are routed to a SQLite database parsed from the articles' track listings, personnel sections and infoboxes (see Credits database).
 
 ## How it works
 
@@ -14,6 +14,7 @@ question ──embed──> nearest chunks ──> prompt with numbered sources 
 
 - **ingest**: pulls every article linked from the "<year> in hip hop music" overview pages, keeps the albums, songs, artists, producers and labels (decided by Wikipedia categories), and adds anything in `data/seeds.txt`. Each page gets a primary type and a `roles` list: someone who performs on their own records is an `artist` with `producer` as a secondary role; someone who only makes tracks for others is a `producer`. Album and song year, artists, producers (and song writers) and label come from category names. Everything fetched is cached in `data/cache.sqlite` with its Wikipedia revision id, so a re-run downloads only what is new.
 - **aliases**: fetches the Wikipedia redirects to every artist, producer and label page ("Jay Dee" → J Dilla, "Puff Daddy" → Sean Combs) and keeps the ones safe to match in a query. Searches then append the article's name to any query containing an alias. On by default (`ALIASES=0` turns it off).
+- **credits**: downloads each album and song article's wikitext (cached) and parses track listings, personnel lists and infobox credits into `data/credits.sqlite`.
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
 - **ask**: retrieves the top k chunks and has the model answer from those only, with citations. `--retriever vector|bm25|hybrid` picks the search method.
@@ -41,6 +42,7 @@ Try a small run first to check that everything works:
 ```bash
 python -m hiphop_rag ingest --limit 150
 python -m hiphop_rag aliases
+python -m hiphop_rag credits
 python -m hiphop_rag chunk
 python -m hiphop_rag index
 python -m hiphop_rag ask "How was Aquemini recorded?" --retrieve-only
@@ -52,6 +54,7 @@ Then the full corpus. `ingest` keeps everything it downloads in the cache, so an
 ```bash
 python -m hiphop_rag ingest
 python -m hiphop_rag aliases
+python -m hiphop_rag credits
 python -m hiphop_rag chunk
 python -m hiphop_rag index
 ```
@@ -118,7 +121,7 @@ Reranking (`RERANK=1`): a cross-encoder, bge-reranker-base as an int8 ONNX model
 
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `ROUTER`, `CHAT_CTX`, `CHAT_THINK`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 
@@ -134,6 +137,27 @@ python -m pytest -q
 
 The tests use synthetic fixture pages and a hashed bag-of-words embedder, so they need no network and no Ollama.
 
+## Credits database
+
+The plain-text extracts drop about half of the albums' Personnel lists (they sit inside templates and column layouts), so answers like "who played bass on Aquemini" are often missing from the indexed text. `credits` parses the article source instead:
+
+- track listing templates: per-track writers, featured artists, and producers when the template has a producer column
+- the Personnel/Credits list: "Name – roles (tracks)", "Role: names" and "Role – Name" lines
+- the infobox producer and writer fields (most song pages only have these)
+
+Wikilinks give canonical names, following Wikipedia redirects ("[[Big Boi|Antwan Patton]]" is stored as Big Boi). 2,460 of 2,523 releases have credits: 141,122 rows.
+
+A rule-based router (`router.py`) decides per question. A credit keyword (produced, wrote, played, mixed, featured, credits) plus a known release, track or person sends it to the database; adding "how", "why" or "background" sends it to both; anything else goes to retrieval. Database answers are passed to the model as numbered sources that cite the article, like text chunks. `ROUTER=0` turns it off.
+
+Measured with `eval --context --questions eval/credits.jsonl`: whether the answer strings reach the model's context, on 20 credit questions.
+
+| Run | context hit |
+|---|---|
+| retrieval only (top 6 chunks) | 0.60 |
+| with the router | 0.95 |
+
+These questions were written after the database was built, so they show the gap it fills rather than general coverage. On the 43 retrieval questions, the router sends 8 to the database; one of those (a question about the beat Dr. Dre played for Eminem) is a false positive.
+
 ## Layout
 
 ```
@@ -148,6 +172,8 @@ hiphop_rag/
   retrieve.py   vector / bm25 / hybrid retrieval, shared by ask and eval
   aliases.py    alias table from Wikipedia redirects, query expansion
   rerank.py     cross-encoder reranking (onnxruntime, CPU)
+  credits.py    credits database from article wikitext, and its queries
+  router.py     sends credit questions to the database, the rest to retrieval
   answer.py     prompt and generation
   evaluate.py   retrieval metrics
 data/seeds.txt  extra articles to always include

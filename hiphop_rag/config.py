@@ -23,6 +23,13 @@ class Config:
     ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
     embed_model: str = _env("EMBED_MODEL", "nomic-embed-text")
     chat_model: str = _env("CHAT_MODEL", "qwen3.5:4b")
+    # Context window for generation. Ollama's default (4096) is too small for
+    # six chunks plus a reasoning trace.
+    chat_ctx: int = int(_env("CHAT_CTX", "8192"))
+    # Qwen3-family models reason before answering unless told not to. For
+    # answers drawn from given sources the trace adds latency and can use up
+    # the context window before any answer is written; off by default.
+    chat_think: bool = _env("CHAT_THINK", "0") == "1"
     # nomic-embed-text was trained with these task prefixes. Other embedding
     # models use different ones (or none): check the model card if you switch.
     doc_prefix: str = _env("DOC_PREFIX", "search_document: ")
@@ -51,6 +58,8 @@ class Config:
     aliases: bool = _env("ALIASES", "1") == "1"
     # Cross-encoder reranking of the first-stage top RERANK_DEPTH (rerank.py)
     rerank: bool = _env("RERANK", "0") == "1"
+    # Send credit questions to the credits database (router.py)
+    router: bool = _env("ROUTER", "1") == "1"
     rerank_depth: int = int(_env("RERANK_DEPTH", "30"))
     rerank_repo: str = _env("RERANK_REPO", "Xenova/bge-reranker-base")
     rerank_file: str = _env("RERANK_FILE", "onnx/model_int8.onnx")
@@ -72,6 +81,10 @@ class Config:
         return self.data_dir / "aliases.jsonl"
 
     @property
+    def credits_path(self) -> Path:
+        return self.data_dir / "credits.sqlite"
+
+    @property
     def seeds_path(self) -> Path:
         return self.data_dir / "seeds.txt"
 
@@ -88,6 +101,7 @@ class Config:
             "fusion": self.fusion,
             "aliases": self.aliases,
             "rerank": self.rerank,
+            "router": self.router,
             "rerank_depth": self.rerank_depth,
             "rerank_model": f"{self.rerank_repo}/{self.rerank_file}" if self.rerank else None,
         }

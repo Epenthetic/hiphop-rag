@@ -431,3 +431,67 @@ def test_rerank_reorders_head_only():
     out = rerank(rcfg, "q", hits, scorer=lambda q, ps: [float(p[-1]) for p in ps])
     assert [h["id"] for h in out] == ["c2", "c1", "c0", "c3", "c4"]
     assert out[0]["rerank"] == 2.0 and "rerank" not in out[3]
+
+
+WIKITEXT = """{{Infobox album
+| name = Test Album One
+| producer = {{hlist|[[Test Producer]]|Other Person}}
+}}
+{{Track listing
+| extra_column = Producer(s)
+| title1 = [[Basement Song (song)|Basement Song]]
+| note1 = feat. [[Guest Rapper]]
+| writer1 = {{hlist|[[Test Artist|Tess Artiste]]|Artiste|[[Earth, Wind & Fire]]}}
+| extra1 = [[Test Producer]] <small>(co.)</small>
+| title2 = Second Cut
+| writer2 = Sean Combs, Jr.
+| extra2 = Test Producer
+}}
+==Personnel==
+{{div col}}
+* [[Session Player (musician)|Session Player]] &ndash; [[bass guitar|bass]], keyboards {{small|(track 2)}}
+* Producer \u2013 [[Test Producer]]
+* A&R: Some Person
+==Charts==
+* Not A Credit \u2013 nope
+"""
+
+
+def test_credit_parsers():
+    from hiphop_rag import credits
+    tracks, cr = credits.parse_track_listings(WIKITEXT)
+    assert [t["title"] for t in tracks] == ["Basement Song", "Second Cut"]
+    assert tracks[0]["featuring"] == "Guest Rapper"                    # "feat." form
+    got = {(c["track_num"], c["person_raw"], c["role"]) for c in cr}
+    assert (1, "Earth, Wind & Fire", "writer") in got                  # comma inside a link
+    assert (1, "Test Producer", "co-producer") in got                  # "(co.)" note
+    assert (2, "Sean Combs Jr.", "writer") in got                      # suffix rejoined
+    pe = {(c["person_raw"], c["link"], c["role"]) for c in credits.parse_personnel(WIKITEXT)}
+    assert ("Session Player", "Session Player (musician)", "bass") in pe   # &ndash; and link parens
+    assert ("Test Producer", "Test Producer", "producer") in pe          # role-first line swapped
+    assert ("Some Person", None, "a&r") in pe                            # "Role: Name", & kept
+    assert not any(p == "Not A Credit" for p, _, _ in pe)                # next section ignored
+    ib = {(c["person_raw"], c["role"]) for c in credits.parse_infobox(WIKITEXT)}
+    assert ib == {("Test Producer", "producer"), ("Other Person", "producer")}
+    assert credits.role_group("bass guitar") == "instrument" and credits.role_group("a&r") == "other"
+
+
+def test_credits_db_router_and_facts(cfg, monkeypatch):
+    from hiphop_rag import credits
+    from hiphop_rag.router import Router
+    monkeypatch.setattr(credits, "fetch", lambda c, titles, refresh=False:
+                        {t: WIKITEXT for t in titles if t == "Test Album One"})
+    credits.build(cfg)
+    db = credits.connect(cfg)
+    rows = db.execute("SELECT person FROM credits WHERE track_num = 1 AND role = 'writer'").fetchall()
+    names_ = {r[0] for r in rows}
+    assert "Test Artist" in names_ and "Artiste" not in names_       # link resolved, surname mapped
+    r = Router(cfg)
+    ro = r.route("Who played bass on Test Album One?")
+    assert ro.route == "sql" and ro.intents == ["instrument"] and ro.releases == ["Test Album One"]
+    text = credits.facts(db, ro)[0]["text"]
+    assert "Session Player: bass" in text and "Test Producer" not in text
+    assert r.route("How was Test Album One recorded and who produced it?").route == "both"
+    assert r.route("Where is the basement studio?").route == "rag"
+    who = credits.facts(db, r.route("What did Test Producer produce?"))[0]["text"]
+    assert "Test Album One (1999)" in who

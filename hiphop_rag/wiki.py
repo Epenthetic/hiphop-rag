@@ -134,6 +134,26 @@ class Wiki:
                         r["title"] for r in page.get("redirects", []))
         return {t: list(dict.fromkeys(r)) for t, r in out.items()}
 
+    def wikitext(self, titles: list[str]) -> dict[str, tuple[int, str]]:
+        """Article source (wikitext) per resolved title: {title: (revid, text)}.
+        The plain-text extracts drop lists inside templates and column
+        layouts, which is where many Personnel sections live; the source
+        still has them."""
+        out: dict[str, tuple[int, str]] = {}
+        for i in range(0, len(titles), 50):
+            if i % 500 == 0:
+                print(f"  wikitext: {i}/{len(titles)}", flush=True)
+            for data in self._query_all({"titles": "|".join(titles[i:i + 50]),
+                                         "prop": "revisions", "rvprop": "content|ids",
+                                         "rvslots": "main", "redirects": "1"}):
+                for page in data["query"]["pages"]:
+                    revs = page.get("revisions")
+                    if page.get("missing") or not revs:
+                        continue  # absent here: content may come in a continuation
+                    out[page["title"]] = (revs[0]["revid"],
+                                          revs[0]["slots"]["main"]["content"])
+        return out
+
     def extract(self, title: str) -> dict | None:
         """Full plain-text article with '== Heading ==' section markers kept."""
         data = self._request({"titles": title, "prop": "extracts|info",

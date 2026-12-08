@@ -18,6 +18,9 @@ def main() -> None:
     s = sub.add_parser("aliases", help="build the alias table from Wikipedia redirects")
     s.add_argument("--refresh", action="store_true", help="refetch redirects from Wikipedia")
 
+    s = sub.add_parser("credits", help="parse track listings and personnel into data/credits.sqlite")
+    s.add_argument("--refresh", action="store_true", help="refetch wikitext from Wikipedia")
+
     sub.add_parser("chunk", help="split articles into chunks")
 
     s = sub.add_parser("index", help="embed chunks and store them in Chroma")
@@ -34,6 +37,8 @@ def main() -> None:
     s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
     s.add_argument("--label", default="", help="name for this run, e.g. 'chunk200'")
     s.add_argument("--retriever", choices=RETRIEVERS, help=f"default {CFG.retriever}")
+    s.add_argument("--context", action="store_true",
+                   help="score answer strings in the model's context (eval/credits.jsonl format)")
 
     args = p.parse_args()
     cfg = replace(CFG, retriever=args.retriever) if getattr(args, "retriever", None) else CFG
@@ -43,6 +48,9 @@ def main() -> None:
     elif args.cmd == "aliases":
         from . import aliases
         aliases.build(CFG, refresh=args.refresh)
+    elif args.cmd == "credits":
+        from . import credits
+        credits.build(CFG, args.refresh)
     elif args.cmd == "chunk":
         from . import chunk
         chunk.run(CFG)
@@ -54,7 +62,10 @@ def main() -> None:
         answer.run(cfg, args.question, args.k, args.retrieve_only)
     elif args.cmd == "eval":
         from . import evaluate
-        evaluate.run(cfg, args.questions, args.label)
+        if args.context:
+            evaluate.run_context(cfg, args.questions, args.label)
+        else:
+            evaluate.run(cfg, args.questions, args.label)
 
 
 if __name__ == "__main__":

@@ -102,3 +102,47 @@ def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
                                    indent=2), encoding="utf-8")
     print(f"\nSaved {out_path}")
     return metrics
+
+
+def run_context(cfg: Config, questions_path: Path, label: str = "") -> dict:
+    """Does the answer reach the model? For each question, gather the sources
+    the model would see (top_k chunks, or database facts when the router
+    sends it there) and check that the answer strings appear in them.
+
+    Question lines: {"id", "question", "answers": [...], "match": "all"|"any",
+    "route": expected route}. Strings are compared after the BM25 tokenizer
+    (lowercase, accents folded), so "André 3000" matches "Andre 3000"."""
+    from .aliases import norm
+    from .answer import gather
+    questions = load_questions(questions_path)
+    retriever = Retriever(cfg)
+    router = None
+    if cfg.router:
+        from .router import Router
+        router = Router(cfg)
+    hits, routes_ok, details = 0, 0, []
+    for q in questions:
+        route, sources = gather(cfg, q["question"], cfg.top_k, retriever, router)
+        context = " " + norm(" ".join(f"{s['metadata']['title']} {s['text']}" for s in sources)) + " "
+        found = [a for a in q["answers"] if f" {norm(a)} " in context]
+        ok = bool(found) if q.get("match") == "any" else len(found) == len(q["answers"])
+        hits += ok
+        routes_ok += route == q.get("route", "rag")
+        details.append({"id": q["id"], "question": q["question"], "route": route,
+                        "hit": ok, "found": found, "answers": q["answers"],
+                        "sources": [f"{s['metadata']['title']} > {s['metadata']['section']}" for s in sources]})
+    n = len(questions) or 1
+    metrics = {"context_hit": hits / n, "route_accuracy": routes_ok / n}
+    print(f"\n{len(questions)} questions, router {'on' if cfg.router else 'off'}, k={cfg.top_k}, "
+          f"retriever {retriever.mode}")
+    print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
+    for d in details:
+        if not d["hit"]:
+            print(f"  miss {d['id']} [{d['route']}] {d['question']}  found {d['found']} of {d['answers']}")
+    cfg.results_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = cfg.results_dir / f"{stamp}-context{'-' + label if label else ''}.json"
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+                               "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
+    print(f"Saved {out}")
+    return metrics

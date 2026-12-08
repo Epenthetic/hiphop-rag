@@ -25,6 +25,14 @@ CREATE TABLE IF NOT EXISTS pages (
     no_text    INTEGER DEFAULT 0, -- 1 = page has no extract
     fetched_at TEXT
 );
+-- Article source, for parsing credits (credits.py). Kept apart from pages so
+-- a newer revision here never invalidates the corpus row.
+CREATE TABLE IF NOT EXISTS wikitext (
+    title      TEXT PRIMARY KEY,
+    revid      INTEGER,
+    text       TEXT,
+    fetched_at TEXT
+);
 -- Requested title -> resolved title. dst NULL marks a missing page, so it
 -- isn't asked for again.
 CREATE TABLE IF NOT EXISTS titles (
