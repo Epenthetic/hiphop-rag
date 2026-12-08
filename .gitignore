@@ -5,3 +5,7 @@ data/*.jsonl
 eval/results/
 data/*.sqlite
 data/*.tmp
+
+# Private notes, not for the repo
+CLAUDE.md
+decisions.md
