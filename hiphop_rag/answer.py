@@ -50,7 +50,11 @@ def print_sources(hits: list[dict]) -> None:
 
 
 def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:
-    hits = retrieve(cfg, question, k)
+    retriever = Retriever(cfg)
+    searched = retriever.rewrite(question)
+    if searched != question:
+        print(f"Searching: {searched}")
+    hits = retriever.search(question, k or cfg.top_k)
     if not hits:
         print("Index is empty. Run index first.")
         return

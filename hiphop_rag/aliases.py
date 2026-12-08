@@ -1,0 +1,135 @@
+"""Alias expansion for queries, from Wikipedia redirects.
+
+Wikipedia already maps old and alternate names to the current article with
+redirects: "Jay Dee" -> J Dilla, "Puff Daddy" -> Sean Combs, "Mos Def" ->
+Yasiin Bey. Using those instead of a hand-written list keeps the table
+independent of the eval questions.
+
+`build` fetches the redirects of every artist, producer and label page and
+filters out the ones that would fire on ordinary text. `expand` appends the
+article's name to a query that mentions one of its aliases, so both the
+embedding and BM25 see the name the article uses.
+"""
+import json
+import re
+from collections import Counter
+
+from .bm25 import tokenize
+from .config import Config
+
+PEOPLE = {"artist", "producer", "label"}
+MIN_CHARS = 4  # "Ye", "Hov", "Dre": too short to match safely
+
+
+def display_name(title: str) -> str:
+    """Article title without its disambiguator: "Lloyd (singer)" -> "Lloyd"."""
+    return re.sub(r"\s*\([^)]*\)$", "", title)
+
+
+def norm(text: str) -> str:
+    return " ".join(tokenize(text))
+
+
+def case_counts(corpus: str) -> dict[str, list[int]]:
+    """{word: [lowercase uses, capitalized uses]} in one pass over the corpus.
+    "baby" or "game" are mostly lowercase (ordinary words); "Diddy" or
+    "Ludacris" never are."""
+    counts: dict[str, list[int]] = {}
+    for w in re.findall(r"[A-Za-z0-9']+", corpus):
+        c = counts.setdefault(w.lower().replace("'", ""), [0, 0])
+        c[0 if w[0].islower() else 1] += 1
+    return counts
+
+
+def select(redirects: dict[str, list[str]], titles: set[str], corpus: str
+           ) -> tuple[dict[str, str], Counter]:
+    """{normalized alias: article title}, plus counts of why aliases were
+    dropped. Rules, in order:
+      same     the alias is the article's own name, re-spelled
+      short    fewer than MIN_CHARS letters and digits
+      title    the alias is itself an article in the corpus (another page)
+      word     a one-word alias that the corpus mostly uses as a lowercase word
+      ambiguous  a one-word alias from a disambiguated redirect ("Drop (Ying
+               Yang Twins song)"): Wikipedia itself marks the bare word as
+               ambiguous. Title case in song names defeats the "word" check.
+      clash    the alias redirects to more than one article here
+    """
+    dropped: Counter = Counter()
+    found: dict[str, set[str]] = {}
+    cases = case_counts(corpus)
+    norm_titles = {norm(display_name(t)) for t in titles}
+    for title, sources in redirects.items():
+        own = norm(display_name(title))
+        for src in sources:
+            alias = norm(display_name(src))
+            if not alias or alias == own:
+                dropped["same"] += 1
+            elif len(alias.replace(" ", "")) < MIN_CHARS:
+                dropped["short"] += 1
+            elif alias in norm_titles:
+                dropped["title"] += 1
+            elif " " not in alias and (c := cases.get(alias)) and c[0] >= c[1]:
+                dropped["word"] += 1
+            elif " " not in alias and src != display_name(src):
+                dropped["ambiguous"] += 1
+            else:
+                found.setdefault(alias, set()).add(title)
+    table = {}
+    for alias, targets in found.items():
+        if len(targets) > 1:
+            dropped["clash"] += 1
+        else:
+            table[alias] = next(iter(targets))
+    return table, dropped
+
+
+def build(cfg: Config, wiki=None, refresh: bool = False) -> None:
+    """Fetch redirects once (kept in data/redirects.json), then select."""
+    with cfg.pages_path.open(encoding="utf-8") as f:
+        pages = [json.loads(line) for line in f if line.strip()]
+    people = [p["title"] for p in pages if p.get("page_type") in PEOPLE]
+    raw = cfg.data_dir / "redirects.json"
+    requests = 0
+    if raw.exists() and not refresh:
+        redirects = json.loads(raw.read_text(encoding="utf-8"))
+        print(f"Using cached redirects in {raw} (--refresh to refetch)")
+    else:
+        from .wiki import Wiki
+        wiki = wiki or Wiki()
+        print(f"Fetching redirects for {len(people)} artist, producer and label pages")
+        redirects = wiki.redirects(people)
+        raw.write_text(json.dumps(redirects, ensure_ascii=False), encoding="utf-8")
+        requests = wiki.requests
+    corpus = "\n".join(p["text"] for p in pages)
+    table, dropped = select(redirects, {p["title"] for p in pages}, corpus)
+    with cfg.aliases_path.open("w", encoding="utf-8") as f:
+        for alias, title in sorted(table.items()):
+            f.write(json.dumps({"alias": alias, "title": title}, ensure_ascii=False) + "\n")
+    total = sum(len(v) for v in redirects.values())
+    print(f"{total} redirects, kept {len(table)} aliases; dropped "
+          + ", ".join(f"{k} {v}" for k, v in dropped.most_common())
+          + f" ({requests} requests). Wrote {cfg.aliases_path}")
+
+
+def load(cfg: Config) -> dict[str, str]:
+    if not cfg.aliases_path.exists():
+        print(f"Note: {cfg.aliases_path} not found, searching without alias expansion "
+              f"(run the aliases command to build it)")
+        return {}
+    with cfg.aliases_path.open(encoding="utf-8") as f:
+        return {r["alias"]: r["title"] for r in map(json.loads, f)}
+
+
+def expand(query: str, table: dict[str, str]) -> str:
+    """Append the article name for each alias found in the query, matched on
+    whole tokens, longest alias first, skipping names the query already has."""
+    original = " " + norm(query) + " "
+    text = original
+    names: list[str] = []
+    for alias in sorted(table, key=lambda a: -len(a)):
+        if f" {alias} " in text:
+            name = display_name(table[alias])
+            if f" {norm(name)} " not in original and name not in names:
+                names.append(name)
+            text = text.replace(f" {alias} ", " ")  # a shorter alias inside it can't fire again
+    return f"{query} ({', '.join(names)})" if names else query

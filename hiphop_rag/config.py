@@ -47,6 +47,8 @@ class Config:
     fusion_depth: int = int(_env("FUSION_DEPTH", "50"))
     # RRF over chunk ranks ("chunk") or over article ranks ("article")
     fusion: str = _env("FUSION", "chunk")
+    # Append article names for aliases found in the query (aliases.py)
+    aliases: bool = _env("ALIASES", "1") == "1"
 
     @property
     def pages_path(self) -> Path:
@@ -59,6 +61,10 @@ class Config:
     @property
     def cache_path(self) -> Path:
         return self.data_dir / "cache.sqlite"
+
+    @property
+    def aliases_path(self) -> Path:
+        return self.data_dir / "aliases.jsonl"
 
     @property
     def seeds_path(self) -> Path:
@@ -75,6 +81,7 @@ class Config:
             "retriever": self.retriever,
             "fusion_depth": self.fusion_depth,
             "fusion": self.fusion,
+            "aliases": self.aliases,
         }
 
 

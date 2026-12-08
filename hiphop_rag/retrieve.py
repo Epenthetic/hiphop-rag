@@ -18,6 +18,17 @@ class Retriever:
         if self.mode not in MODES:
             raise SystemExit(f"Unknown retriever '{self.mode}', expected one of {MODES}")
         self._store = self._embedder = self._bm25 = None
+        self.alias_table = None
+        if cfg.aliases:
+            from . import aliases
+            self.alias_table = aliases.load(cfg)
+
+    def rewrite(self, question: str) -> str:
+        """The query actually searched: the question plus alias expansion."""
+        if self.alias_table is None:
+            return question
+        from .aliases import expand
+        return expand(question, self.alias_table)
 
     @property
     def embedder(self):
@@ -38,6 +49,7 @@ class Retriever:
         return self._bm25
 
     def search(self, question: str, k: int, where: dict | None = None) -> list[dict]:
+        question = self.rewrite(question)
         if self.mode == "vector":
             return self.store.search(self.embedder.embed_query(question), k, where)
         if self.mode == "bm25":

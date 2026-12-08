@@ -117,6 +117,23 @@ class Wiki:
                     revids[page["title"]] = page["lastrevid"]
         return revids, _collapse(resolved)
 
+    def redirects(self, titles: list[str]) -> dict[str, list[str]]:
+        """Titles that redirect to each page (article namespace only), e.g.
+        "J Dilla" <- ["Jay Dee", "James Dewitt Yancey", ...]."""
+        out: dict[str, list[str]] = {}
+        for i in range(0, len(titles), 50):
+            if i % 500 == 0:
+                print(f"  redirects: {i}/{len(titles)}", flush=True)
+            for data in self._query_all({"titles": "|".join(titles[i:i + 50]),
+                                         "prop": "redirects", "rdnamespace": "0",
+                                         "rdlimit": "max"}):
+                for page in data["query"]["pages"]:
+                    if page.get("missing"):
+                        continue
+                    out.setdefault(page["title"], []).extend(
+                        r["title"] for r in page.get("redirects", []))
+        return {t: list(dict.fromkeys(r)) for t, r in out.items()}
+
     def extract(self, title: str) -> dict | None:
         """Full plain-text article with '== Heading ==' section markers kept."""
         data = self._request({"titles": title, "prop": "extracts|info",

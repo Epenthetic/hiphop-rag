@@ -394,3 +394,29 @@ def test_rrf_articles_ignores_repeat_chunks():
     # Best chunk of each article first, then second chunks
     out = rrf_articles([[h("A#0"), h("A#1"), h("B#0")], [h("B#0"), h("A#0")]], 3)
     assert [x["id"] for x in out] == ["A#0", "B#0", "A#1"]
+
+
+def test_alias_selection_and_expansion():
+    from hiphop_rag import aliases
+    redirects = {
+        "J Dilla": ["Jay Dee", "Jay dee", "J. Dilla"],
+        "Sean Combs": ["Puff Daddy", "Diddy", "P. Diddy"],
+        "Birdman (rapper)": ["Baby (rapper)", "Bryan Williams"],
+        "Kanye West": ["Ye"],
+        "Lloyd (singer)": ["Lloyd Polite"],
+        "Lloyd Banks": ["Lloyd Polite"],          # same alias, two targets
+        "Nas": ["Illmatic (rapper)"],             # alias is another page's title
+        "Ying Yang Twins": ["Drop (Ying Yang Twins song)", "Get Low (remix)"],
+    }
+    corpus = "the baby cried. a baby. Baby Boy. Diddy said. Diddy again."
+    table, dropped = aliases.select(redirects, {"Illmatic", "J Dilla"}, corpus)
+    assert table["jay dee"] == "J Dilla" and table["puff daddy"] == "Sean Combs"
+    assert table["diddy"] == "Sean Combs"       # capitalized in the corpus
+    assert "baby" not in table                  # mostly an ordinary word
+    assert "ye" not in table and "lloyd polite" not in table and "illmatic" not in table
+    assert dropped["word"] == 1 and dropped["short"] == 1 and dropped["clash"] == 1
+    assert "drop" not in table and table["get low"] == "Ying Yang Twins"  # one word vs two
+    assert aliases.expand("What was Jay Dee's debut?", table) == "What was Jay Dee's debut? (J Dilla)"
+    assert aliases.expand("Did Sean Combs record as Puff Daddy?", table) == \
+        "Did Sean Combs record as Puff Daddy?"   # name already in the query
+    assert aliases.expand("nothing here", table) == "nothing here"

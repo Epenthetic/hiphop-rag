@@ -70,6 +70,7 @@ def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
         ranks.append(rank)
         article_ranks.append(arank)
         details.append({"id": q["id"], "question": q["question"],
+                        "searched": retriever.rewrite(q["question"]),
                         "expected": q["expected"], "rank": rank,
                         "article_rank": arank, "top5": articles[:5]})
 

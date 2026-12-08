@@ -15,6 +15,9 @@ def main() -> None:
     s.add_argument("--refresh", action="store_true",
                    help="check cached pages against Wikipedia's revision ids and refetch changed ones")
 
+    s = sub.add_parser("aliases", help="build the alias table from Wikipedia redirects")
+    s.add_argument("--refresh", action="store_true", help="refetch redirects from Wikipedia")
+
     sub.add_parser("chunk", help="split articles into chunks")
 
     s = sub.add_parser("index", help="embed chunks and store them in Chroma")
@@ -37,6 +40,9 @@ def main() -> None:
     if args.cmd == "ingest":
         from . import ingest
         ingest.run(CFG, args.limit, args.refresh)
+    elif args.cmd == "aliases":
+        from . import aliases
+        aliases.build(CFG, refresh=args.refresh)
     elif args.cmd == "chunk":
         from . import chunk
         chunk.run(CFG)

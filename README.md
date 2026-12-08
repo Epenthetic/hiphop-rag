@@ -13,6 +13,7 @@ question ──embed──> nearest chunks ──> prompt with numbered sources 
 ```
 
 - **ingest**: pulls every article linked from the "<year> in hip hop music" overview pages, keeps the albums, songs, artists, producers and labels (decided by Wikipedia categories), and adds anything in `data/seeds.txt`. Each page gets a primary type and a `roles` list: someone who performs on their own records is an `artist` with `producer` as a secondary role; someone who only makes tracks for others is a `producer`. Album and song year, artists, producers (and song writers) and label come from category names. Everything fetched is cached in `data/cache.sqlite` with its Wikipedia revision id, so a re-run downloads only what is new.
+- **aliases**: fetches the Wikipedia redirects to every artist, producer and label page ("Jay Dee" → J Dilla, "Puff Daddy" → Sean Combs) and keeps the ones safe to match in a query. Searches then append the article's name to any query containing an alias. On by default (`ALIASES=0` turns it off).
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
 - **ask**: retrieves the top k chunks and has the model answer from those only, with citations. `--retriever vector|bm25|hybrid` picks the search method.
@@ -39,6 +40,7 @@ Try a small run first to check that everything works:
 
 ```bash
 python -m hiphop_rag ingest --limit 150
+python -m hiphop_rag aliases
 python -m hiphop_rag chunk
 python -m hiphop_rag index
 python -m hiphop_rag ask "How was Aquemini recorded?" --retrieve-only
@@ -49,6 +51,7 @@ Then the full corpus. `ingest` keeps everything it downloads in the cache, so an
 
 ```bash
 python -m hiphop_rag ingest
+python -m hiphop_rag aliases
 python -m hiphop_rag chunk
 python -m hiphop_rag index
 ```
@@ -109,9 +112,11 @@ Each eval run reports two views: chunk rank (position of the first right chunk a
 
 Hybrid is no worse than vector search on any metric and ahead by one question at hit@3 and hit@10 (one question = 2.3 points), which is too small to call an improvement, so vector stays the default.
 
+Alias expansion, same questions: vector search with aliases scores hit@1 0.88, hit@10 0.95, MRR 0.91. That is one question better than vector alone ("What was Jay Dee's debut solo album?" moved from rank 4 to 1), with none worse.
+
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 
@@ -139,6 +144,7 @@ hiphop_rag/
   store.py      Chroma wrapper and the index command
   bm25.py       keyword search and rank fusion
   retrieve.py   vector / bm25 / hybrid retrieval, shared by ask and eval
+  aliases.py    alias table from Wikipedia redirects, query expansion
   answer.py     prompt and generation
   evaluate.py   retrieval metrics
 data/seeds.txt  extra articles to always include

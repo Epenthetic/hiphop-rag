@@ -6,6 +6,7 @@ eval/results/
 data/*.sqlite
 data/*.tmp
 data/*.pkl
+data/*.json
 
 # Private notes, not for the repo
 CLAUDE.md
