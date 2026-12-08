@@ -1,0 +1,38 @@
+{"id": "an01", "question": "Which record labels released The Miseducation of Lauryn Hill?", "source": "The Miseducation of Lauryn Hill", "answers": ["Ruffhouse", "Columbia"], "match": "all"}
+{"id": "an02", "question": "Which city is Outkast from?", "source": "Outkast", "answers": ["Atlanta"], "match": "all"}
+{"id": "an03", "question": "What is Eminem's birth name?", "source": "Eminem", "answers": ["Marshall Bruce Mathers"], "match": "all"}
+{"id": "an04", "question": "Who co-founded Roc-A-Fella Records with Jay-Z and Damon Dash?", "source": "Roc-A-Fella Records", "answers": ["Burke"], "match": "all"}
+{"id": "an05", "question": "In what year was The College Dropout released?", "source": "The College Dropout", "answers": ["2004"], "match": "all"}
+{"id": "an06", "question": "What was 50 Cent's debut commercial studio album?", "source": "50 Cent", "answers": ["Get Rich or Die Tryin'"], "match": "all"}
+{"id": "an07", "question": "Who founded Aftermath Entertainment?", "source": "Aftermath Entertainment", "answers": ["Dr. Dre"], "match": "all"}
+{"id": "an08", "question": "What was J Dilla's birth name?", "source": "J Dilla", "answers": ["James Dewitt Yancey"], "match": "all"}
+{"id": "an09", "question": "What duo did Mos Def and Talib Kweli form?", "source": "Black Star (group)", "answers": ["Black Star"], "match": "all"}
+{"id": "an10", "question": "In which city was the Notorious B.I.G. killed?", "source": "The Notorious B.I.G.", "answers": ["Los Angeles"], "match": "all"}
+{"id": "an11", "question": "What was DMX's debut studio album?", "source": "DMX", "answers": ["It's Dark and Hell Is Hot"], "match": "all"}
+{"id": "an12", "question": "Who is Pharrell Williams's partner in the Neptunes?", "source": "The Neptunes", "answers": ["Chad Hugo"], "match": "all"}
+{"id": "an13", "question": "Which two artists made up Madvillain?", "source": "Madvillain", "answers": ["MF Doom", "Madlib"], "match": "all"}
+{"id": "an14", "question": "Who are the two members of Clipse?", "source": "Clipse", "answers": ["Pusha T", "Malice"], "match": "all"}
+{"id": "an15", "question": "What was Missy Elliott's debut album?", "source": "Missy Elliott", "answers": ["Supa Dupa Fly"], "match": "all"}
+{"id": "an16", "question": "Which Lil Wayne album sold over a million copies in its first week in 2008?", "source": "Tha Carter III", "answers": ["Tha Carter III"], "match": "all"}
+{"id": "an17", "question": "Who founded So So Def Recordings?", "source": "So So Def Recordings", "answers": ["Jermaine Dupri"], "match": "all"}
+{"id": "an18", "question": "What is the name of Ludacris's record label?", "source": "Ludacris", "answers": ["Disturbing tha Peace"], "match": "all"}
+{"id": "an19", "question": "Which Outkast album won the Grammy Award for Album of the Year?", "source": "Speakerboxxx/The Love Below", "answers": ["Speakerboxxx/The Love Below"], "match": "all"}
+{"id": "an20", "question": "What Detroit group was Eminem a member of?", "source": "D12", "answers": ["D12"], "match": "all"}
+{"id": "an21", "question": "Who were the two members of Mobb Deep?", "source": "Mobb Deep", "answers": ["Prodigy", "Havoc"], "match": "all"}
+{"id": "an22", "question": "Which Jay-Z album was promoted as his retirement album in 2003?", "source": "The Black Album (Jay-Z album)", "answers": ["The Black Album"], "match": "all"}
+{"id": "an23", "question": "What was the title of Nas's 2006 album?", "source": "Hip Hop Is Dead", "answers": ["Hip Hop Is Dead"], "match": "all"}
+{"id": "an24", "question": "Who founded Cash Money Records?", "source": "Cash Money Records", "answers": ["Ronald", "Bryan"], "match": "all"}
+{"id": "an25", "question": "Which label did Kanye West found in 2004?", "source": "GOOD Music", "answers": ["GOOD Music"], "match": "any"}
+{"id": "an26", "question": "What was T.I.'s 2006 album called?", "source": "King (T.I. album)", "answers": ["King"], "match": "all"}
+{"id": "an27", "question": "Who produced most of Madvillainy?", "source": "Madvillainy", "answers": ["Madlib"], "match": "all"}
+{"id": "an28", "question": "What group was Busta Rhymes in before his solo career?", "source": "Busta Rhymes", "answers": ["Leaders of the New School"], "match": "all"}
+{"id": "an29", "question": "What was Lupe Fiasco's debut album?", "source": "Lupe Fiasco's Food & Liquor", "answers": ["Food & Liquor"], "match": "all"}
+{"id": "an30", "question": "What is the name of the group Q-Tip led?", "source": "Q-Tip (musician)", "answers": ["A Tribe Called Quest"], "match": "all"}
+{"id": "un01", "question": "What is Jay-Z's shoe size?", "answerable": false}
+{"id": "un02", "question": "How much did the catering cost during the Aquemini recording sessions?", "answerable": false}
+{"id": "un03", "question": "What is Missy Elliott's favorite color?", "answerable": false}
+{"id": "un04", "question": "How many copies did Madvillainy sell in its first week in Japan?", "answerable": false}
+{"id": "un05", "question": "What is the tempo in BPM of Outkast's \"Ms. Jackson\"?", "answerable": false}
+{"id": "un06", "question": "What did Jay-Z eat for dinner the night before recording The Blueprint?", "answerable": false}
+{"id": "un07", "question": "What is the name of DJ Premier's dog?", "answerable": false}
+{"id": "un08", "question": "What is Pharrell Williams's height in centimeters?", "answerable": false}

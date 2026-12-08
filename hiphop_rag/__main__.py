@@ -39,6 +39,10 @@ def main() -> None:
     s.add_argument("--retriever", choices=RETRIEVERS, help=f"default {CFG.retriever}")
     s.add_argument("--context", action="store_true",
                    help="score answer strings in the model's context (eval/credits.jsonl format)")
+    s.add_argument("--answers", action="store_true",
+                   help="generate answers and score correctness, citations and abstention "
+                        "(eval/answers.jsonl format)")
+    s.add_argument("--model", help=f"chat model for --answers, default {CFG.chat_model}")
 
     args = p.parse_args()
     cfg = replace(CFG, retriever=args.retriever) if getattr(args, "retriever", None) else CFG
@@ -62,7 +66,11 @@ def main() -> None:
         answer.run(cfg, args.question, args.k, args.retrieve_only)
     elif args.cmd == "eval":
         from . import evaluate
-        if args.context:
+        if args.answers:
+            if args.model:
+                cfg = replace(cfg, chat_model=args.model)
+            evaluate.run_answers(cfg, args.questions, args.label)
+        elif args.context:
             evaluate.run_context(cfg, args.questions, args.label)
         else:
             evaluate.run(cfg, args.questions, args.label)

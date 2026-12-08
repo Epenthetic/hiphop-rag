@@ -495,3 +495,32 @@ def test_credits_db_router_and_facts(cfg, monkeypatch):
     assert r.route("Where is the basement studio?").route == "rag"
     who = credits.facts(db, r.route("What did Test Producer produce?"))[0]["text"]
     assert "Test Album One (1999)" in who
+
+
+def test_check_answer_scores_correctness_citations_and_refusal():
+    from hiphop_rag.evaluate import check_answer
+    src = [{"metadata": {"title": "Aquemini", "section": "Production"},
+            "text": "The album was produced by Organized Noize and Outkast."},
+           {"metadata": {"title": "Outkast", "section": "History"},
+            "text": "Outkast formed in Atlanta."}]
+    r = check_answer("It was produced by Organized Noize and OutKast [1].", src,
+                     ["Organized Noize", "Outkast"], "all")
+    assert r["correct"] and r["supported"] and r["cites"] == [1] and not r["invalid"]
+    # right answer, but the citation points at a source that doesn't say it
+    r = check_answer("Organized Noize and Outkast produced it [2].", src,
+                     ["Organized Noize", "Outkast"], "all")
+    assert r["correct"] and not r["supported"]
+    # one of two required names missing; citation past the end of the list
+    r = check_answer("Organized Noize produced it [3].", src, ["Organized Noize", "Outkast"], "all")
+    assert not r["correct"] and r["invalid"] == [3]
+    assert check_answer("The sources don't mention his shoe size.", src, [], "all")["refused"]
+    assert check_answer("That is not stated in the sources.", src, [], "all")["refused"]
+    assert not check_answer("Outkast formed in Atlanta [2].", src, ["Atlanta"], "all")["refused"]
+
+
+def test_check_answer_declining_is_not_correct():
+    from hiphop_rag.evaluate import check_answer
+    src = [{"metadata": {"title": "Madvillainy", "section": "Credits"}, "text": "Madlib: beats"}]
+    r = check_answer("Madlib is credited with beats [1], but the sources do not say who produced most of it.",
+                     src, ["Madlib"], "all")
+    assert r["refused"] and not r["correct"]

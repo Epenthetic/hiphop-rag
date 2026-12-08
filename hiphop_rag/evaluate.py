@@ -18,6 +18,7 @@ This measures retrieval only, not answer quality. Retrieval is where most RAG
 failures start, and it can be measured without judging free text.
 """
 import json
+import re
 import time
 from pathlib import Path
 
@@ -142,6 +143,113 @@ def run_context(cfg: Config, questions_path: Path, label: str = "") -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-context{'-' + label if label else ''}.json"
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+                               "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
+    print(f"Saved {out}")
+    return metrics
+
+
+# Phrases the model uses when it declines because the sources don't say.
+REFUSAL = re.compile(
+    r"\b(do(es)?n['’]?t|do(es)? not|did not|didn['’]?t)\s+(say|mention|state|contain|include|"
+    r"provide|specify|give|list|answer|indicate|have)\b"
+    r"|\bno (information|mention|details?|data)\b"
+    r"|\bnot (mentioned|stated|provided|specified|included|available|given|found)\b"
+    r"|\bcannot (be )?(determined?|answer|find|say)\b|\bcan['’]?t (determine|answer|find|say)\b",
+    re.I)
+CITE = re.compile(r"\[(\d+)\]")
+
+
+def check_answer(text: str, sources: list[dict], answers: list[str], match: str) -> dict:
+    """Score one generated answer against gold strings without an LLM judge.
+
+    found      gold strings present in the answer text
+    cites      citation numbers used, [n]
+    invalid    citation numbers that point past the source list
+    supported  every gold string the answer states appears in a source it
+               cites (each claim is traceable to its citations)"""
+    from .aliases import norm
+    padded = " " + norm(text) + " "
+    found = [a for a in answers if f" {norm(a)} " in padded]
+    refused = bool(REFUSAL.search(text))
+    # An answer that names the gold string while declining ("the sources say
+    # Madlib produced beats but not who produced most") is not counted correct.
+    correct = not refused and (bool(found) if match == "any"
+                               else bool(answers) and len(found) == len(answers))
+    cites = sorted({int(n) for n in CITE.findall(text)})
+    invalid = [n for n in cites if not 1 <= n <= len(sources)]
+    cited_text = " " + norm(" ".join(f"{sources[n - 1]['metadata']['title']} {sources[n - 1]['text']}"
+                                     for n in cites if 1 <= n <= len(sources))) + " "
+    supported = bool(found) and all(f" {norm(a)} " in cited_text for a in found)
+    return {"found": found, "correct": correct, "cites": cites, "invalid": invalid,
+            "supported": supported, "refused": refused}
+
+
+def run_answers(cfg: Config, questions_path: Path, label: str = "") -> dict:
+    """Generate answers and score them: correctness against gold strings,
+    citation validity and support, and abstention on questions the corpus
+    cannot answer.
+
+    Question lines: {"id", "question", "answers": [...], "match": "all"|"any"}
+    or {"id", "question", "answerable": false}. The retrieval and router
+    settings are the same as `ask`; only the chat model varies between runs
+    (CHAT_MODEL)."""
+    from .aliases import norm
+    from .answer import build_messages, gather, generate, unload
+    questions = load_questions(questions_path)
+    retriever = Retriever(cfg)
+    router = None
+    if cfg.router:
+        from .router import Router
+        router = Router(cfg)
+    details = []
+    try:
+        for q in questions:
+            route, sources = gather(cfg, q["question"], cfg.top_k, retriever, router)
+            t0 = time.time()
+            text = generate(cfg, build_messages(q["question"], sources))
+            secs = time.time() - t0
+            answerable = q.get("answerable", True)
+            answers = q.get("answers", [])
+            r = check_answer(text, sources, answers, q.get("match", "all"))
+            context = " " + norm(" ".join(f"{s['metadata']['title']} {s['text']}" for s in sources)) + " "
+            in_context = [a for a in answers if f" {norm(a)} " in context]
+            r["context_hit"] = (bool(in_context) if q.get("match") == "any"
+                                else bool(answers) and len(in_context) == len(answers))
+            details.append({"id": q["id"], "question": q["question"], "answerable": answerable,
+                            "route": route, "seconds": round(secs, 1), "answer": text, **r,
+                            "answers": answers,
+                            "sources": [f"{s['metadata']['title']} > {s['metadata']['section']}"
+                                        for s in sources]})
+            mark = ("ok" if r["correct"] else "--") if answerable else ("abstain" if r["refused"] else "ANSWERED")
+            print(f"  {q['id']} {mark:8} {secs:5.1f}s  {text[:90]!r}")
+    finally:
+        unload(cfg)  # free VRAM for the next model or for other use
+
+    A = [d for d in details if d["answerable"]]
+    U = [d for d in details if not d["answerable"]]
+    C = [d for d in A if d["context_hit"]]
+
+    def rate(xs, key):
+        return sum(1 for d in xs if key(d)) / len(xs) if xs else 0.0
+
+    metrics = {
+        "correct": rate(A, lambda d: d["correct"]),
+        "context_hit": rate(A, lambda d: d["context_hit"]),
+        "correct_given_context": rate(C, lambda d: d["correct"]),
+        "supported_correct": rate(A, lambda d: d["correct"] and d["supported"]),
+        "cited": rate(A, lambda d: bool(d["cites"])),
+        "false_refusal": rate(C, lambda d: d["refused"] and not d["correct"]),
+        "abstain_unanswerable": rate(U, lambda d: d["refused"]),
+        "invalid_citation": rate(details, lambda d: bool(d["invalid"])),
+        "mean_seconds": sum(d["seconds"] for d in details) / (len(details) or 1),
+    }
+    print(f"\n{len(A)} answerable + {len(U)} unanswerable, model {cfg.chat_model}, k={cfg.top_k}, "
+          f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
+    print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
+    cfg.results_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = cfg.results_dir / f"{stamp}-answers{'-' + label if label else ''}.json"
     out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")

@@ -49,17 +49,21 @@ def build_messages(question: str, hits: list[dict]) -> list[dict]:
 
 
 def generate(cfg: Config, messages: list[dict]) -> str:
-    r = requests.post(cfg.ollama_url.rstrip("/") + "/api/chat",
-                      json={"model": cfg.chat_model, "messages": messages, "stream": False,
-                            "think": cfg.chat_think,
-                            "options": {"temperature": 0.1, "num_ctx": cfg.chat_ctx}},
-                      timeout=600)
-    r.raise_for_status()
-    data = r.json()
-    content = data["message"]["content"].strip()
-    if not content and data.get("done_reason") == "length":
-        return "(No answer: the model ran out of context. Raise CHAT_CTX or lower -k.)"
-    return content
+    body = {"model": cfg.chat_model, "messages": messages, "stream": False, "think": cfg.chat_think,
+            "options": {"temperature": 0.1, "num_ctx": cfg.chat_ctx, "seed": cfg.chat_seed}}
+    for attempt in range(2):
+        r = requests.post(cfg.ollama_url.rstrip("/") + "/api/chat", json=body, timeout=600)
+        r.raise_for_status()
+        data = r.json()
+        content = data["message"]["content"].strip()
+        if content:
+            return content
+        if data.get("done_reason") == "length":
+            return "(No answer: the model ran out of context. Raise CHAT_CTX or lower -k.)"
+        # Rarely the model stops at once with nothing written (seen once in
+        # ~80 eval answers; not reproducible). Retry once with another seed.
+        body["options"]["seed"] = cfg.chat_seed + 1
+    return "(No answer: the model returned an empty reply twice.)"
 
 
 def print_sources(hits: list[dict]) -> None:
@@ -95,3 +99,12 @@ def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:
     print(generate(cfg, build_messages(question, hits)))
     print("\nSources:")
     print_sources(hits)
+
+
+def unload(cfg: Config) -> None:
+    """Ask Ollama to drop the chat model from memory now instead of after its idle timeout."""
+    try:
+        requests.post(cfg.ollama_url.rstrip("/") + "/api/generate",
+                      json={"model": cfg.chat_model, "keep_alive": 0}, timeout=30)
+    except requests.RequestException:
+        pass

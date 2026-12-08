@@ -30,6 +30,8 @@ class Config:
     # answers drawn from given sources the trace adds latency and can use up
     # the context window before any answer is written; off by default.
     chat_think: bool = _env("CHAT_THINK", "0") == "1"
+    # Fixed sampling seed so repeated eval runs give the same answers.
+    chat_seed: int = int(_env("CHAT_SEED", "42"))
     # nomic-embed-text was trained with these task prefixes. Other embedding
     # models use different ones (or none): check the model card if you switch.
     doc_prefix: str = _env("DOC_PREFIX", "search_document: ")
@@ -104,6 +106,11 @@ class Config:
             "router": self.router,
             "rerank_depth": self.rerank_depth,
             "rerank_model": f"{self.rerank_repo}/{self.rerank_file}" if self.rerank else None,
+            "top_k": self.top_k,
+            "chat_model": self.chat_model,
+            "chat_ctx": self.chat_ctx,
+            "chat_think": self.chat_think,
+            "chat_seed": self.chat_seed,
         }
 
 
