@@ -1,8 +1,12 @@
 """A minimal local web UI: one page, one JSON endpoint, standard library only.
 
 GET  /          the page (web.html), /app.js its script (web.js)
-POST /api/ask   {"question": "...", "retrieve_only": false}
-                -> {"route", "searched", "answer", "sources": [...]}
+POST /api/ask   {"question": "...", "retrieve_only": false,
+                 "history": [{"question", "answer", "source_ids"}], "more": false}
+                -> {"question", "route", "searched", "answer", "sources", "source_ids"}
+
+The server keeps no conversation state: the page sends the earlier turns
+with each request.
 
 It binds to 127.0.0.1 by default and serves one request at a time: the
 retriever and router are loaded once and reused, and Ollama runs one
@@ -11,28 +15,70 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from .answer import build_messages, gather, generate, how_found
+from .answer import build_messages, gather, generate, how_found, search_text
 from .config import Config
 from .retrieve import Retriever
 
 HERE = Path(__file__).parent
 STATIC = {"/": ("web.html", "text/html; charset=utf-8"),
           "/app.js": ("web.js", "text/javascript; charset=utf-8")}
-MAX_BODY = 4096          # bytes; a question is a sentence
 MAX_QUESTION = 500       # characters
+MAX_ANSWER = 6000        # characters per earlier answer sent back as history
+MAX_TURNS = 6            # earlier turns accepted (only the last few are used)
+MAX_IDS = 60             # source ids per turn
+MAX_BODY = 64 * 1024     # bytes: a question plus a short conversation
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
 
-def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, router) -> dict:
-    route, hits = gather(cfg, question, cfg.top_k, retriever, router)
+def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, router,
+        history: list[dict] | None = None, more: bool = False) -> dict:
+    """One turn. history: earlier turns of this conversation, oldest first, as
+    {"question", "answer", "source_ids"}. more: repeat the last question with
+    the next sources in the ranking instead of asking a new one."""
+    history = history or []
+    if more:
+        if not history:
+            raise ValueError("nothing to expand")
+        question = history[-1]["question"]
+        # every source already shown for this question
+        exclude = {i for t in history if t["question"] == question for i in t["source_ids"]}
+        searched = search_text(question, [t for t in history if t["question"] != question])
+    else:
+        exclude = set()
+        searched = search_text(question, history)
+    route, hits = gather(cfg, searched, cfg.top_k, retriever, router,
+                         exclude=exclude, followup=bool(history))
     sources = [{"n": n, "title": h["metadata"]["title"], "section": h["metadata"]["section"],
                 "url": h["metadata"]["url"], "how": how_found(h), "text": h["text"]}
                for n, h in enumerate(hits, 1)]
     answer = None
     if hits and not retrieve_only:
-        answer = generate(cfg, build_messages(question, hits))
-    return {"route": route if cfg.router else None, "searched": retriever.rewrite(question),
-            "answer": answer, "sources": sources}
+        answer = generate(cfg, build_messages(question, hits, history, more=more))
+    return {"question": question, "route": route if cfg.router else None,
+            "searched": retriever.rewrite(searched), "answer": answer, "sources": sources,
+            "source_ids": [h["id"] for h in hits]}
+
+
+def parse_history(raw) -> list[dict]:
+    """Validate the client's conversation history; raise ValueError if malformed."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_TURNS:
+        raise ValueError(f"history must be a list of at most {MAX_TURNS} turns")
+    out = []
+    for t in raw:
+        if not isinstance(t, dict):
+            raise ValueError("each turn must be an object")
+        q, a, ids = t.get("question"), t.get("answer") or "", t.get("source_ids") or []
+        if not isinstance(q, str) or not 0 < len(q) <= MAX_QUESTION:
+            raise ValueError("bad question in history")
+        if not isinstance(a, str) or len(a) > MAX_ANSWER:
+            raise ValueError("bad answer in history")
+        if (not isinstance(ids, list) or len(ids) > MAX_IDS
+                or not all(isinstance(i, str) and len(i) <= 300 for i in ids)):
+            raise ValueError("bad source_ids in history")
+        out.append({"question": q, "answer": a, "source_ids": ids})
+    return out
 
 
 def make_handler(cfg: Config):
@@ -96,12 +142,20 @@ def make_handler(cfg: Config):
             try:
                 req = json.loads(self.rfile.read(length))
                 question = str(req.get("question", "")).strip()
+                more = bool(req.get("more"))
             except (ValueError, AttributeError):
                 return self._json(400, {"error": "invalid JSON"})
-            if not question or len(question) > MAX_QUESTION:
+            try:
+                history = parse_history(req.get("history"))
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            if more and not history:
+                return self._json(400, {"error": "more needs a previous turn"})
+            if not more and (not question or len(question) > MAX_QUESTION):
                 return self._json(400, {"error": f"question must be 1-{MAX_QUESTION} characters"})
             try:
-                self._json(200, ask(cfg, question, bool(req.get("retrieve_only")), retriever, router))
+                self._json(200, ask(cfg, question, bool(req.get("retrieve_only")), retriever, router,
+                                    history, more))
             except Exception as e:  # report, keep serving
                 self.log_error("ask failed: %r", e)
                 self._json(500, {"error": "the question failed; see the server log"})

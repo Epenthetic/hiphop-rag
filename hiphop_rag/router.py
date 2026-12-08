@@ -23,12 +23,15 @@ from dataclasses import dataclass, field
 from .aliases import case_counts, display_name, norm
 from .config import Config
 
+INSTRUMENT_WORDS = (r"guitar|bass\b|keyboard|drums|piano|\borgan\b|instrument|"
+                    r"scratch|turntabl|strings|horns|synth")
+# "What role did the feud play": the idiom, not an instrument credit
+PLAY_IDIOM = r"\b(?:role|part)\b"
 INTENTS = [
     ("executive producer", r"executive produc"),
     ("producer", r"produc|beats?\b"),
     ("writer", r"\bwr[io]te\b|\bwrit|songwrit|\bpenned\b|lyrics"),
-    ("instrument", r"\bplay(?:s|ed|ing)?\b|guitar|bass\b|keyboard|drums|piano|\borgan\b|instrument|"
-                   r"scratch|turntabl|strings|horns|synth"),
+    ("instrument", r"\bplay(?:s|ed|ing)?\b|" + INSTRUMENT_WORDS),
     ("engineer", r"\bmix(?:ed|ing)?\b|engineer|master(?:ed|ing)\b"),
     ("vocals", r"featur|guest|appears? on|rapped on|verse on"),
     ("any", r"\bcredits?\b|personnel|who worked on|contribut"),
@@ -90,6 +93,8 @@ class Router:
         intents = [name for name, pat in INTENTS if re.search(pat, q)]
         if "executive producer" in intents:
             intents.remove("producer")
+        if "instrument" in intents and re.search(PLAY_IDIOM, q) and not re.search(INSTRUMENT_WORDS, q):
+            intents.remove("instrument")
         text = " " + norm(question) + " "
         r = Route("rag", intents)
         for key in self.by_length:

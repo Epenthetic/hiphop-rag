@@ -1,0 +1,14 @@
+{"id": "fu01", "history": ["What made Ja Rule lose popularity?"], "question": "What role did his feud with 50 Cent play?", "expected": ["Ja Rule"], "answers": ["took a toll"]}
+{"id": "fu02", "history": ["Who produced Aquemini?"], "question": "What year did that album come out?", "expected": ["Aquemini"]}
+{"id": "fu03", "history": ["What was J Dilla's birth name?"], "question": "What illness did he have?", "expected": ["J Dilla", "Donuts (album)"]}
+{"id": "fu04", "history": ["Who founded Cash Money Records?"], "question": "Which city was the label based in?", "expected": ["Cash Money Records"]}
+{"id": "fu05", "history": ["What was DMX's debut studio album?"], "question": "How did it chart?", "expected": ["It's Dark and Hell Is Hot"]}
+{"id": "fu06", "history": ["Who are the two members of Clipse?"], "question": "What was their debut album?", "expected": ["Clipse", "Lord Willin'"]}
+{"id": "fu07", "history": ["Which Jay-Z album was promoted as his retirement album in 2003?"], "question": "Who produced its tracks?", "expected": ["The Black Album (Jay-Z album)"]}
+{"id": "fu08", "history": ["What was Missy Elliott's debut album?"], "question": "Which producer did she make it with?", "expected": ["Supa Dupa Fly", "Missy Elliott"]}
+{"id": "fu09", "history": ["Who founded So So Def Recordings?"], "question": "Which artists did he sign?", "expected": ["So So Def Recordings", "Jermaine Dupri"]}
+{"id": "fu10", "history": ["What was Lupe Fiasco's debut album?"], "question": "How was it received by critics?", "expected": ["Lupe Fiasco's Food & Liquor"]}
+{"id": "fu11", "history": ["Which two artists made up Madvillain?"], "question": "What label released their album?", "expected": ["Madvillainy", "Madvillain"]}
+{"id": "fu12", "history": ["What Detroit group was Eminem a member of?"], "question": "What was the group's first album?", "expected": ["D12", "Devil's Night (album)"]}
+{"id": "fu13", "history": ["Which label did Kanye West found in 2004?"], "question": "Who was the first artist signed to it?", "expected": ["GOOD Music"]}
+{"id": "fu14", "history": ["Who are the members of Outkast?", "Which Outkast album won Album of the Year?"], "question": "How many copies did it sell?", "expected": ["Speakerboxxx/The Love Below"]}

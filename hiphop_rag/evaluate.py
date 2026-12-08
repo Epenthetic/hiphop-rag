@@ -254,3 +254,63 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "") -> dict:
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
+
+
+def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
+    """Follow-up questions: does the right article reach the model?
+
+    Lines: {"id", "history": [earlier questions], "question": follow-up,
+    "expected": [titles], "answers": [optional strings]}. Each follow-up is
+    gathered three ways:
+      alone        the follow-up text only (what a stateless system does)
+      with_history searched together with the earlier questions
+      plus_more    with_history, plus the next top_k sources ("more detail")
+    A hit: a source from an expected article (and every answer string, if
+    given, appears in the sources)."""
+    from .aliases import norm
+    from .answer import gather, search_text
+    questions = load_questions(questions_path)
+    retriever = Retriever(cfg)
+    router = None
+    if cfg.router:
+        from .router import Router
+        router = Router(cfg)
+
+    def hit(sources: list[dict], q: dict) -> bool:
+        titles = {s["metadata"]["title"] for s in sources}
+        if not titles & set(q["expected"]):
+            return False
+        text = " " + norm(" ".join(s["text"] for s in sources)) + " "
+        return all(f" {norm(a)} " in text for a in q.get("answers", []))
+
+    counts = {"alone": 0, "with_history": 0, "plus_more": 0}
+    details = []
+    for q in questions:
+        history = [{"question": h} for h in q["history"]]
+        _, alone = gather(cfg, q["question"], cfg.top_k, retriever, router)
+        searched = search_text(q["question"], history)
+        _, first = gather(cfg, searched, cfg.top_k, retriever, router, followup=True)
+        _, more = gather(cfg, searched, cfg.top_k, retriever, router,
+                         exclude={s["id"] for s in first}, followup=True)
+        row = {"alone": hit(alone, q), "with_history": hit(first, q), "plus_more": hit(first + more, q)}
+        for k, v in row.items():
+            counts[k] += v
+        details.append({"id": q["id"], "question": q["question"], "searched": searched, **row,
+                        "sources": [f"{s['metadata']['title']} > {s['metadata']['section']}" for s in first],
+                        "more_sources": [f"{s['metadata']['title']} > {s['metadata']['section']}" for s in more]})
+    n = len(questions) or 1
+    metrics = {k: v / n for k, v in counts.items()}
+    print(f"\n{len(questions)} follow-ups, k={cfg.top_k}, retriever {retriever.mode}, "
+          f"router {'on' if cfg.router else 'off'}")
+    print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
+    for d in details:
+        if not (d["alone"] and d["with_history"]):
+            print(f"  {d['id']} alone={d['alone']} with_history={d['with_history']} "
+                  f"plus_more={d['plus_more']}  {d['question']}")
+    cfg.results_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = cfg.results_dir / f"{stamp}-followups{'-' + label if label else ''}.json"
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+                               "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
+    print(f"Saved {out}")
+    return metrics

@@ -70,7 +70,14 @@ python -m hiphop_rag index
 python -m hiphop_rag serve            # http://127.0.0.1:8000, --port to change
 ```
 
-One page: type a question, get the answer with each `[n]` linked to its source, the route the router chose, and the sources with their article links and retrieved text. "sources only" skips the model. The server uses only the Python standard library, listens on 127.0.0.1 (not the network) unless `--host` says otherwise, refuses requests whose Host header names another site (DNS rebinding), answers one request at a time, and unloads the chat model when stopped. The page builds everything with `textContent`, so article or model text is never parsed as HTML, and a Content-Security-Policy header allows only its own script.
+One page: type a question, get the answer with each `[n]` linked to its source, the route the router chose, and the sources with their article links and retrieved text. "sources only" skips the model.
+
+Answers form a conversation. After each one:
+- **More detail** repeats the question with the next sources in the ranking (the ones already used are skipped) and asks the model for what its earlier answer didn't cover.
+- **Typing a follow-up** ("what role did his feud with 50 Cent play?") searches it together with the previous two questions, so a follow-up that says "he" or "that album" still finds the right article, and the model sees the earlier exchange.
+- **New question** clears the conversation.
+
+The server keeps no state: the page sends the earlier turns with each request. The server uses only the Python standard library, listens on 127.0.0.1 (not the network) unless `--host` says otherwise, refuses requests whose Host header names another site (DNS rebinding), answers one request at a time, and unloads the chat model when stopped. The page builds everything with `textContent`, so article or model text is never parsed as HTML, and a Content-Security-Policy header allows only its own script.
 
 ## Evaluation
 
@@ -193,6 +200,21 @@ The failures, by cause:
 - **Retrieval** (both models): the source saying *Stankonia* preceded *Speakerboxxx/The Love Below* was not in the top 6; "Dave Cooley" was routed to Coolio pages.
 - **The sources don't say** (both models declined, which is faithful): who produced *most* of *Madvillainy*; which album "Ether" is on. 4B then guessed the album.
 - **Generation**: both models said no Outkast album won Album of the Year while their source said *Speakerboxxx/The Love Below* did, and both missed Organized Noize as producers of *Aquemini*. 4B also claimed a second Lil Wayne album sold a million in its first week, citing a Plies album that sold 214,902.
+
+## Follow-up questions
+
+`eval --followups --questions eval/followups.jsonl` scores 14 follow-ups that lean on the previous question ("What year did that album come out?" after "Who produced Aquemini?"): does a source from the right article reach the model?
+
+| | right article in the sources |
+|---|---|
+| follow-up alone (no conversation) | 0.00 |
+| searched with the earlier questions | 0.71 |
+| same, after two fixes below | 0.93 |
+| plus the next 6 sources ("more detail") | 0.93 |
+
+The fixes: a follow-up never goes to the credits database alone (merged questions make the router's entity matches less certain, so database facts are joined by retrieved text), and "what role did X play" no longer reads as an instrument credit. The remaining miss is a three-turn chain where the oldest question pulls in the band's general article. Using only the last earlier question instead of the last two made no difference.
+
+One observation, not yet a measured result: on "why" questions with several causes (what made Ja Rule lose popularity), qwen3.5:9b listed the causes the sources give, each cited, while qwen3.5:4b said no source states a loss of popularity. The answer eval above uses short factual answers, where the two models tie.
 
 ## Layout
 

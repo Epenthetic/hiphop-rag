@@ -1,4 +1,13 @@
-"""Retrieve, build the prompt, generate a cited answer."""
+"""Retrieve, build the prompt, generate a cited answer.
+
+Conversation support is stateless: the caller passes the earlier turns
+(question, answer, ids of the sources used) with each request.
+- A follow-up question is searched together with the earlier questions, so
+  "what about his feud with 50 Cent?" still finds the Ja Rule article.
+- "More detail" repeats a question, skips the sources already used and
+  takes the next ones in the ranking."""
+import re
+
 import requests
 
 from .config import Config
@@ -11,7 +20,12 @@ Rules:
 - Use only facts stated in the sources. If they don't answer the question, say so plainly and stop.
 - Cite the sources you use inline, like [1] or [2][4], right after the claim they support.
 - Do not add facts from your own knowledge, even if you are confident in them.
-- Keep the answer short and direct."""
+- Keep the answer short and direct.
+- Earlier turns of the conversation are context only: cite only the numbered sources in the latest message."""
+
+# Earlier turns used in a follow-up: enough to resolve "he" or "that album"
+# without letting an old topic dominate the search.
+HISTORY_TURNS = 2
 
 
 def retrieve(cfg: Config, question: str, k: int | None = None,
@@ -19,33 +33,70 @@ def retrieve(cfg: Config, question: str, k: int | None = None,
     return Retriever(cfg).search(question, k or cfg.top_k, where)
 
 
+def search_text(question: str, history: list[dict] | None = None) -> str:
+    """The text to search with: a follow-up is searched together with the
+    previous questions, which name the subject a follow-up often leaves out."""
+    if not history:
+        return question
+    earlier = [t["question"] for t in history[-HISTORY_TURNS:]]
+    return " ".join(earlier + [question])
+
+
 def gather(cfg: Config, question: str, k: int | None = None,
-           retriever: Retriever | None = None, router=None) -> tuple[str, list[dict]]:
-    """(route, sources). Without the router every question is "rag"."""
+           retriever: Retriever | None = None, router=None,
+           exclude: set[str] | frozenset = frozenset(),
+           followup: bool = False) -> tuple[str, list[dict]]:
+    """(route, sources). Without the router every question is "rag".
+
+    exclude: source ids already shown for this question ("more detail");
+    those are skipped and the next ones in the ranking take their place.
+    followup: the question text includes earlier questions, so the router's
+    entities are less certain; database facts are then always joined by
+    retrieved text instead of replacing it."""
     k = k or cfg.top_k
     retriever = retriever or Retriever(cfg)
+
+    def search(n: int) -> list[dict]:
+        hits = retriever.search(question, n + len(exclude))
+        return [h for h in hits if h["id"] not in exclude][:n]
+
     if not cfg.router:
-        return "rag", retriever.search(question, k)
+        return "rag", search(k)
     from . import credits
     from .router import Router
     router = router or Router(cfg)
     r = router.route(question)
     facts = credits.facts(credits.connect(cfg), r) if r.route != "rag" else []
-    if r.route == "sql" and facts:
+    facts = [f for f in facts if f["id"] not in exclude]
+    if r.route == "sql" and facts and not followup:
         return "sql", facts
-    if r.route == "both" and facts:
-        return "both", facts + retriever.search(question, max(k - len(facts), 3))
-    return "rag", retriever.search(question, k)
+    if r.route in ("sql", "both") and facts:
+        return "both", facts + search(max(k - len(facts), 3))
+    return "rag", search(k)
 
 
-def build_messages(question: str, hits: list[dict]) -> list[dict]:
+def build_messages(question: str, hits: list[dict], history: list[dict] | None = None,
+                   more: bool = False) -> list[dict]:
+    """history: earlier turns, oldest first, as {"question", "answer"}. Their
+    citation numbers are removed: they pointed at that turn's sources."""
     blocks = []
     for n, h in enumerate(hits, 1):
         m = h["metadata"]
         blocks.append(f"[{n}] {m['title']} > {m['section']}\n{h['text']}")
-    user = "Sources:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question}"
-    return [{"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user}]
+    if more:
+        ask = (f"Question: {question}\n\nThese are further sources on the same question. Write the "
+               f"details from these sources that are relevant to the question, including causes or "
+               f"context that contributed to it, and that your earlier answer did not cover. Do not "
+               f"restate your earlier answer: its sources are not in this list, so anything taken "
+               f"from it cannot be cited. If these sources add nothing new, say so in one sentence.")
+    else:
+        ask = f"Question: {question}"
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for t in (history or [])[-HISTORY_TURNS:]:
+        messages.append({"role": "user", "content": f"Question: {t['question']}"})
+        messages.append({"role": "assistant", "content": re.sub(r"\s*\[\d+\]", "", t["answer"])})
+    messages.append({"role": "user", "content": "Sources:\n\n" + "\n\n".join(blocks) + f"\n\n{ask}"})
+    return messages
 
 
 def generate(cfg: Config, messages: list[dict]) -> str:

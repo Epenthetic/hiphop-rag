@@ -493,6 +493,9 @@ def test_credits_db_router_and_facts(cfg, monkeypatch):
     assert "Session Player: bass" in text and "Test Producer" not in text
     assert r.route("How was Test Album One recorded and who produced it?").route == "both"
     assert r.route("Where is the basement studio?").route == "rag"
+    # "play a role" is an idiom, not an instrument credit
+    assert r.route("What role did Test Album One play in his career?").intents == []
+    assert r.route("What part did Session Player play on guitar?").intents == ["instrument"]
     who = credits.facts(db, r.route("What did Test Producer produce?"))[0]["text"]
     assert "Test Album One (1999)" in who
 
@@ -559,6 +562,16 @@ def test_web_ui_serves_page_and_answers_retrieve_only(cfg):
         assert post(b"question=x", "application/x-www-form-urlencoded")[0] == 415
         assert post(json.dumps({"question": "x" * 501}).encode())[0] == 400
         assert post(b"{not json")[0] == 400
+        assert post(json.dumps({"more": True}).encode())[0] == 400             # nothing to expand
+        assert post(json.dumps({"question": "q", "history": "x"}).encode())[0] == 400
+        hist = [{"question": "label founded by brothers selling mixtapes", "answer": "a",
+                 "source_ids": data["source_ids"]}]
+        code, more = post(json.dumps({"more": True, "history": hist, "retrieve_only": True}).encode())
+        assert code == 200 and more["question"] == hist[0]["question"]
+        assert not set(more["source_ids"]) & set(data["source_ids"])
+        code, fu = post(json.dumps({"question": "where was it based?", "history": hist,
+                                    "retrieve_only": True}).encode())
+        assert code == 200 and fu["searched"].startswith("label founded by brothers")
         rebound = urllib.request.Request(base + "/", headers={"Host": "attacker.example:80"})
         try:
             urllib.request.urlopen(rebound)
@@ -568,3 +581,39 @@ def test_web_ui_serves_page_and_answers_retrieve_only(cfg):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_followup_search_text_and_history_messages():
+    from hiphop_rag.answer import build_messages, search_text
+    hist = [{"question": "Who founded Test Label Records?", "answer": "Two brothers did [1][2]."}]
+    assert search_text("Where was it based?", hist) == "Who founded Test Label Records? Where was it based?"
+    assert search_text("Where was it based?", None) == "Where was it based?"
+    src = [{"metadata": {"title": "T", "section": "S"}, "text": "x"}]
+    msgs = build_messages("Where was it based?", src, hist)
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user"]
+    assert msgs[2]["content"] == "Two brothers did."          # old citation numbers removed
+    assert msgs[-1]["content"].endswith("Question: Where was it based?")
+    more = build_messages("Who founded Test Label Records?", src, hist, more=True)
+    assert "did not cover" in more[-1]["content"]
+
+
+def test_more_detail_skips_sources_already_used(cfg):
+    from hiphop_rag.answer import gather
+    cfg = replace(cfg, router=False, aliases=False)
+    chunk.run(cfg)
+    store.run_index(cfg)
+    _, first = gather(cfg, "label founded by brothers selling mixtapes", 2)
+    _, more = gather(cfg, "label founded by brothers selling mixtapes", 2, exclude={h["id"] for h in first})
+    assert first and more and not {h["id"] for h in first} & {h["id"] for h in more}
+
+
+def test_parse_history_rejects_malformed_turns():
+    from hiphop_rag.web import MAX_TURNS, parse_history
+    assert parse_history(None) == []
+    ok = parse_history([{"question": "q?", "answer": "a", "source_ids": ["c1"]}])
+    assert ok == [{"question": "q?", "answer": "a", "source_ids": ["c1"]}]
+    for bad in ["x", [1], [{"question": ""}], [{"question": "q", "source_ids": "c1"}],
+                [{"question": "q", "answer": 5}], [{"question": "q"}] * (MAX_TURNS + 1)]:
+        with pytest.raises(ValueError):
+            parse_history(bad)
+
