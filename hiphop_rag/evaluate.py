@@ -7,6 +7,13 @@ A question counts as a hit at k if any chunk from any expected article is in
 the top k results. MRR (mean reciprocal rank) rewards putting it near the top:
 rank 1 scores 1.0, rank 2 scores 0.5, not found scores 0.
 
+Two views of the same ranked list:
+  chunk    rank of the first expected chunk among the top 10 chunks (what the
+           model sees: several chunks from one article each take a slot)
+  article  rank among distinct articles, after dropping repeat chunks from an
+           article already seen (whether the right article is found at all)
+Both stop at rank 10, so MRR counts nothing below it.
+
 This measures retrieval only, not answer quality. Retrieval is where most RAG
 failures start, and it can be measured without judging free text.
 """
@@ -18,6 +25,8 @@ from .config import Config
 from .retrieve import Retriever
 
 KS = (1, 3, 5, 10)
+# Chunks fetched per question: enough to fill 10 distinct articles in practice
+ARTICLE_POOL = 50
 
 
 def load_questions(path: Path) -> list[dict]:
@@ -51,27 +60,34 @@ def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
             print(f"WARNING {q['id']}: not in index: {missing}")
 
     depth = max(KS)
-    ranks, details = [], []
+    ranks, article_ranks, details = [], [], []
     for q in questions:
-        hits = retriever.search(q["question"], depth)
+        hits = retriever.search(q["question"], ARTICLE_POOL)
         titles = [h["metadata"]["title"] for h in hits]
-        rank = first_hit_rank(titles, set(q["expected"]))
+        articles = list(dict.fromkeys(titles))
+        rank = first_hit_rank(titles[:depth], set(q["expected"]))
+        arank = first_hit_rank(articles[:depth], set(q["expected"]))
         ranks.append(rank)
+        article_ranks.append(arank)
         details.append({"id": q["id"], "question": q["question"],
                         "expected": q["expected"], "rank": rank,
-                        "top5": list(dict.fromkeys(titles))[:5]})
+                        "article_rank": arank, "top5": articles[:5]})
 
     metrics = score(ranks)
+    metrics.update({f"article_{k}": v for k, v in score(article_ranks).items()})
     print(f"\n{len(questions)} questions, retriever {retriever.mode}, "
           f"embedder {cfg.embedder}:{cfg.embed_model}, "
           f"chunk {cfg.chunk_words}/{cfg.overlap_words}")
-    print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
+    for view in ("chunk", "article"):
+        keys = [k for k in metrics if k.startswith("article_") == (view == "article")]
+        print(f"  {view:8}" + "  ".join(f"{k.removeprefix('article_')}={metrics[k]:.2f}"
+                                        for k in keys))
 
     misses = [d for d in details if d["rank"] is None or d["rank"] > 5]
     if misses:
         print(f"\nMissed or ranked below 5 ({len(misses)}):")
         for d in misses:
-            print(f"  {d['id']} (rank {d['rank']}) {d['question']}")
+            print(f"  {d['id']} (rank {d['rank']}, article rank {d['article_rank']}) {d['question']}")
             print(f"     expected {d['expected']}")
             print(f"     got      {d['top5']}")
 

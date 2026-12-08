@@ -379,3 +379,18 @@ def test_bm25_and_hybrid_retrieval(cfg, capsys):
                                      "expected": ["Test Producer"]}))
         assert evaluate.run(mcfg, qfile, label=mode)["hit@1"] == 1.0
         assert f"retriever {mode}" in capsys.readouterr().out
+
+
+def test_rrf_articles_ignores_repeat_chunks():
+    from hiphop_rag.bm25 import rrf, rrf_articles
+    def h(cid):
+        return {"id": cid, "metadata": {"title": cid.split("#")[0]}}
+    # Four chunks of X push B to chunk rank 5 in the vector list, although
+    # B is the second article there. BM25 also has B second.
+    vec = [h("X#0"), h("X#1"), h("X#2"), h("X#3"), h("B#0")]
+    kw = [h("A#0"), h("B#1")]
+    assert rrf([vec, kw], 1)[0]["metadata"]["title"] != "B"
+    assert rrf_articles([vec, kw], 1)[0]["id"] == "B#1"   # B's better chunk
+    # Best chunk of each article first, then second chunks
+    out = rrf_articles([[h("A#0"), h("A#1"), h("B#0")], [h("B#0"), h("A#0")]], 3)
+    assert [x["id"] for x in out] == ["A#0", "B#0", "A#1"]

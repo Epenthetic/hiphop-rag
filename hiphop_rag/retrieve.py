@@ -47,6 +47,8 @@ class Retriever:
         depth = max(k, self.cfg.fusion_depth)
         vec = self.store.search(self.embedder.embed_query(question), depth, where)
         kw = self.keyword.search(question, depth, where)
+        if self.cfg.fusion == "article":
+            return bm25.rrf_articles([vec, kw], k)
         return bm25.rrf([vec, kw], k)
 
     def titles(self) -> set[str]:

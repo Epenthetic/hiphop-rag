@@ -16,7 +16,7 @@ question ──embed──> nearest chunks ──> prompt with numbered sources 
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
 - **ask**: retrieves the top k chunks and has the model answer from those only, with citations. `--retriever vector|bm25|hybrid` picks the search method.
-- **eval**: measures whether the right article comes back for each question in your question set (hit@1/3/5/10 and MRR). Each run is saved to `eval/results/` with the settings used.
+- **eval**: measures whether the right article comes back for each question in your question set (hit@1/3/5/10 and MRR, by chunk rank and by article rank). Each run is saved to `eval/results/` with the settings used.
 
 ## Setup
 
@@ -96,21 +96,22 @@ CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag eval --lab
 
 - `vector` (default): nomic-embed-text embeddings in Chroma, cosine distance.
 - `bm25`: keyword search, written out in `hiphop_rag/bm25.py` (k1 1.5, b 0.75). It indexes each chunk's "Title > Section" prefix plus text. The index is built from `data/chunks.jsonl` on first use (about 3 s) and cached in `data/bm25.pkl` until the chunks change.
-- `hybrid`: the top `FUSION_DEPTH` (default 50) from each, merged with Reciprocal Rank Fusion: each chunk scores the sum of 1/(60 + rank) over the lists it appears in. RRF uses ranks only, so BM25 scores and cosine distances never have to be put on one scale.
+- `hybrid`: the top `FUSION_DEPTH` (default 50) from each, merged with Reciprocal Rank Fusion: each chunk scores the sum of 1/(60 + rank) over the lists it appears in. RRF uses ranks only, so BM25 scores and cosine distances never have to be put on one scale. `FUSION=article` fuses each list's distinct-article ranks instead of chunk ranks, then returns each article's best chunk first.
 
-Results on the 43-question set (2026-12-07):
+Each eval run reports two views: chunk rank (position of the first right chunk among the top 10 chunks, which is what the model sees) and article rank (position among distinct articles). Results on the 43-question set, article view (2026-12-07):
 
 | Retriever | hit@1 | hit@5 | hit@10 | MRR |
 |---|---|---|---|---|
 | vector | 0.84 | 0.95 | 0.95 | 0.89 |
-| bm25 | 0.63 | 0.91 | 0.98 | 0.76 |
-| hybrid | 0.84 | 0.93 | 0.95 | 0.89 |
+| bm25 | 0.63 | 0.93 | 0.98 | 0.77 |
+| hybrid, chunk fusion | 0.84 | 0.93 | 0.98 | 0.89 |
+| hybrid, article fusion | 0.81 | 0.95 | 0.98 | 0.89 |
 
-Hybrid moved three questions up (an alias query, "Jay Dee's debut solo album", went from rank 4 to 1) and three down, so it is not the default. RRF fuses chunks, not articles: a chunk ranked first by one method and missing from the other can lose to chunks both rank around 30th.
+Neither hybrid variant beats vector search at rank 1 or on MRR; their gain is one question at rank 10. Every difference in the table is one or two questions, so vector stays the default.
 
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 

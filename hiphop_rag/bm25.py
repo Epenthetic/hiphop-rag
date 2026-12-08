@@ -115,3 +115,40 @@ def rrf(result_lists: list[list[dict]], k: int, c: int = 60) -> list[dict]:
             first.setdefault(h["id"], h)
     ranked = sorted(scores, key=lambda i: -scores[i])[:k]
     return [{**first[i], "rrf": scores[i]} for i in ranked]
+
+
+def rrf_articles(result_lists: list[list[dict]], k: int, c: int = 60) -> list[dict]:
+    """RRF over articles instead of chunks. Each list is reduced to its
+    distinct articles in order (an article's rank is where its best chunk
+    appears), and the articles are fused with 1 / (c + rank). This way an
+    article that one method ranks first is not outvoted by a different
+    chunk of a weaker article that both methods rank in the middle.
+
+    Output: each article's best chunk, articles in fused order; then the
+    articles' remaining chunks in the same order, until k. A chunk's position
+    within its article comes from its own chunk-level RRF score."""
+    article_score: dict[str, float] = defaultdict(float)
+    chunk_score: dict[str, float] = defaultdict(float)
+    first: dict[str, dict] = {}
+    for hits in result_lists:
+        seen: list[str] = []
+        for rank, h in enumerate(hits, 1):
+            chunk_score[h["id"]] += 1 / (c + rank)
+            first.setdefault(h["id"], h)
+            title = h["metadata"]["title"]
+            if title not in seen:
+                seen.append(title)
+                article_score[title] += 1 / (c + len(seen))
+    by_article: dict[str, list[str]] = defaultdict(list)
+    for cid in sorted(chunk_score, key=lambda i: -chunk_score[i]):
+        by_article[first[cid]["metadata"]["title"]].append(cid)
+    order = sorted(article_score, key=lambda t: -article_score[t])
+    out, depth = [], 0
+    while len(out) < k:
+        layer = [by_article[t][depth] for t in order if depth < len(by_article[t])]
+        if not layer:
+            break
+        out.extend(layer)
+        depth += 1
+    return [{**first[i], "rrf": article_score[first[i]["metadata"]["title"]]}
+            for i in out[:k]]

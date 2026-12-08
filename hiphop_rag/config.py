@@ -45,6 +45,8 @@ class Config:
     retriever: str = _env("RETRIEVER", "vector")
     # In hybrid mode, how many results from each method go into the fusion
     fusion_depth: int = int(_env("FUSION_DEPTH", "50"))
+    # RRF over chunk ranks ("chunk") or over article ranks ("article")
+    fusion: str = _env("FUSION", "chunk")
 
     @property
     def pages_path(self) -> Path:
@@ -72,6 +74,7 @@ class Config:
             "collection": self.collection,
             "retriever": self.retriever,
             "fusion_depth": self.fusion_depth,
+            "fusion": self.fusion,
         }
 
 
