@@ -617,3 +617,13 @@ def test_parse_history_rejects_malformed_turns():
         with pytest.raises(ValueError):
             parse_history(bad)
 
+
+
+def test_check_points_coverage_and_support():
+    from hiphop_rag.evaluate import check_points
+    src = [{"metadata": {"title": "Ja Rule", "section": "Feuds"},
+            "text": "The feud with 50 Cent and the federal indictment damaged Murder Inc."}]
+    r = check_points("His feud with 50 Cent hurt him [1], and the label was investigated.", src,
+                     [["50 Cent"], ["indictment", "investigat"], ["Def Jam"]])
+    assert r["covered"] == ["50 Cent", "investigat"] and r["coverage"] == 2 / 3
+    assert r["supported_points"] == ["50 Cent"]      # "investigat" is not in the cited source

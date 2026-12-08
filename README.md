@@ -1,6 +1,6 @@
 # hiphop-rag
 
-Question answering over Wikipedia articles on hip-hop from 1997 to 2009, using retrieval-augmented generation (RAG). Everything runs locally: Ollama for embeddings and generation, Chroma for vector search.
+The web UI calls it **Producer**. Question answering over Wikipedia articles on hip-hop from 1997 to 2009, using retrieval-augmented generation (RAG). Everything runs locally: Ollama for embeddings and generation, Chroma for vector search.
 
 Retrieval is vector search with alias expansion from Wikipedia redirects; BM25, hybrid fusion and a cross-encoder reranker are implemented and measured but off by default (see Retrieval modes). Credit questions (who produced, wrote, played, mixed) are routed to a SQLite database parsed from the articles' track listings, personnel sections and infoboxes (see Credits database).
 
@@ -31,7 +31,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 ollama pull nomic-embed-text
-ollama pull qwen3.5:4b             # or any chat model that fits your VRAM (set CHAT_MODEL)
+ollama pull qwen3.5:9b             # default chat model, ~6.4 GB loaded; qwen3.5:4b (~3.3 GB) also works (CHAT_MODEL)
 ```
 
 Then set the `WikiEmail` environment variable to your email. Wikimedia asks API clients for contact information in the User-Agent; reading it from the environment keeps it out of the repository.
@@ -143,7 +143,7 @@ If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The 
 
 ## GPU and gaming
 
-Ollama unloads a model after about 5 minutes idle. `eval --answers` unloads the chat model as soon as it finishes. To free VRAM right away otherwise: `ollama stop qwen3.5:4b`, or quit Ollama.
+Ollama unloads a model after about 5 minutes idle. `eval --answers` unloads the chat model as soon as it finishes. To free VRAM right away otherwise: `ollama stop qwen3.5:9b`, or quit Ollama. On an 8 GB card the 9B model with an 8k context runs 87% on the GPU and the rest on the CPU (about 5–8 s per answer); close games or other GPU work while using it.
 
 ## Tests
 
@@ -194,7 +194,7 @@ The automatic score can't read meaning: an answer that says "no Outkast album wo
 | qwen3.5:9b, automatic | 0.97 | 0.89 | 0.90 | 8/8 | 3.7–5.3 |
 | qwen3.5:9b, reviewed | 0.93 | 0.89 | 0.90 | 8/8 | |
 
-Mean seconds include loading the model for the first question. Reviewed totals: 4B 62 of 69, 9B 63 of 69. On this set the 9B model is not measurably better, so the 4B stays the default (it also leaves VRAM free). No answer cited a source that doesn't exist, and neither model answered an unanswerable question.
+Mean seconds include loading the model for the first question. Reviewed totals: 4B 62 of 69, 9B 63 of 69. On this set the 9B model is not measurably better. No answer cited a source that doesn't exist, and neither model answered an unanswerable question.
 
 The failures, by cause:
 - **Retrieval** (both models): the source saying *Stankonia* preceded *Speakerboxxx/The Love Below* was not in the top 6; "Dave Cooley" was routed to Coolio pages.
@@ -214,7 +214,18 @@ The failures, by cause:
 
 The fixes: a follow-up never goes to the credits database alone (merged questions make the router's entity matches less certain, so database facts are joined by retrieved text), and "what role did X play" no longer reads as an instrument credit. The remaining miss is a three-turn chain where the oldest question pulls in the band's general article. Using only the last earlier question instead of the last two made no difference.
 
-One observation, not yet a measured result: on "why" questions with several causes (what made Ja Rule lose popularity), qwen3.5:9b listed the causes the sources give, each cited, while qwen3.5:4b said no source states a loss of popularity. The answer eval above uses short factual answers, where the two models tie.
+## Explanatory questions and "more detail"
+
+`eval/synthesis.jsonl` has 14 "why/how" questions ("Why was Clipse's Hell Hath No Fury delayed?"), each with 3–4 key points the articles state (Jive, Star Trak, a contract dispute, Arista). A point is covered if the answer mentions it (any listed phrasing) and supported if a source the answer cites contains it. Points never repeat words from the question. `eval --answers --more` adds one "more detail" turn per question, as the web UI does, and scores both answers together.
+
+| | key points covered | with one "more detail" turn | "more detail" found nothing new | seconds per answer |
+|---|---|---|---|---|
+| qwen3.5:4b | 0.67 | 0.84 | 5 of 14 | 5.8 |
+| qwen3.5:9b | 0.65 | 0.86 | 3 of 14 | 7.5 |
+
+The first six sources hold 93% of the points, so most misses on a first answer are the model leaving points out, not retrieval. "More detail" adds about 0.2 for both models. Every point in a first answer was in a cited source; in "more detail" answers 94–96% were (the rest restated the earlier answer without a citation). The models tie on coverage; 9B gives up less often when the extra sources only imply an answer, and it is the default because the experience is better, not because a metric shows it.
+
+Both models still decline "What made Ja Rule lose popularity?" on the first answer: none of the top six sources says he lost popularity in those words. The sentence that does ("took a toll on Ja Rule's prominence") ranks 16th for that question. Asking the follow-up "What role did his feud with 50 Cent play?" retrieves it first.
 
 ## Layout
 

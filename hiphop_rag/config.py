@@ -22,7 +22,7 @@ class Config:
     # Ollama
     ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
     embed_model: str = _env("EMBED_MODEL", "nomic-embed-text")
-    chat_model: str = _env("CHAT_MODEL", "qwen3.5:4b")
+    chat_model: str = _env("CHAT_MODEL", "qwen3.5:9b")
     # Context window for generation. Ollama's default (4096) is too small for
     # six chunks plus a reasoning trace.
     chat_ctx: int = int(_env("CHAT_CTX", "8192"))

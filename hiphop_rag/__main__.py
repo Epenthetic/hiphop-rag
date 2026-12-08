@@ -48,6 +48,8 @@ def main() -> None:
                    help="generate answers and score correctness, citations and abstention "
                         "(eval/answers.jsonl format)")
     s.add_argument("--model", help=f"chat model for --answers, default {CFG.chat_model}")
+    s.add_argument("--more", action="store_true",
+                   help="with --answers on a key-point set: add one 'more detail' turn per question")
     s.add_argument("--followups", action="store_true",
                    help="score retrieval for follow-up questions (eval/followups.jsonl format)")
 
@@ -81,7 +83,7 @@ def main() -> None:
         elif args.answers:
             if args.model:
                 cfg = replace(cfg, chat_model=args.model)
-            evaluate.run_answers(cfg, args.questions, args.label)
+            evaluate.run_answers(cfg, args.questions, args.label, args.more)
         elif args.context:
             evaluate.run_context(cfg, args.questions, args.label)
         else:

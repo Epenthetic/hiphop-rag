@@ -185,7 +185,7 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
             "supported": supported, "refused": refused}
 
 
-def run_answers(cfg: Config, questions_path: Path, label: str = "") -> dict:
+def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool = False) -> dict:
     """Generate answers and score them: correctness against gold strings,
     citation validity and support, and abstention on questions the corpus
     cannot answer.
@@ -211,27 +211,73 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "") -> dict:
             secs = time.time() - t0
             answerable = q.get("answerable", True)
             answers = q.get("answers", [])
-            r = check_answer(text, sources, answers, q.get("match", "all"))
             context = " " + norm(" ".join(f"{s['metadata']['title']} {s['text']}" for s in sources)) + " "
-            in_context = [a for a in answers if f" {norm(a)} " in context]
-            r["context_hit"] = (bool(in_context) if q.get("match") == "any"
-                                else bool(answers) and len(in_context) == len(answers))
+            if "points" in q:
+                r = check_points(text, sources, q["points"])
+                r["context_points"] = sum(any(norm(a) in context for a in alts)
+                                          for alts in q["points"]) / len(q["points"])
+                mark = f"{len(r['covered'])}/{len(q['points'])}"
+                if more:
+                    # One "more detail" turn, as the web UI does it; score both answers together
+                    hist = [{"question": q["question"], "answer": text}]
+                    _, extra = gather(cfg, q["question"], cfg.top_k, retriever, router,
+                                      exclude={s["id"] for s in sources})
+                    more_text = generate(cfg, build_messages(q["question"], extra, hist, more=True))
+                    m = check_points(more_text, extra, q["points"])
+                    both = {a for a in r["covered"]} | set(m["covered"])
+                    found = sum(any(norm(a) in norm(" ".join(both)) for a in alts) for alts in q["points"])
+                    r.update({"more_answer": more_text, "more_covered": m["covered"],
+                              "more_invalid": m["invalid"], "more_refused": m["refused"],
+                              "more_supported": m["supported_points"],
+                              "coverage_with_more": found / len(q["points"])})
+                    mark += f" +more {found}/{len(q['points'])}"
+            else:
+                r = check_answer(text, sources, answers, q.get("match", "all"))
+                in_context = [a for a in answers if f" {norm(a)} " in context]
+                r["context_hit"] = (bool(in_context) if q.get("match") == "any"
+                                    else bool(answers) and len(in_context) == len(answers))
+                mark = (("ok" if r["correct"] else "--") if answerable
+                        else ("abstain" if r["refused"] else "ANSWERED"))
             details.append({"id": q["id"], "question": q["question"], "answerable": answerable,
+                            "kind": "points" if "points" in q else "answer",
                             "route": route, "seconds": round(secs, 1), "answer": text, **r,
-                            "answers": answers,
+                            "answers": answers, "points": q.get("points"),
                             "sources": [f"{s['metadata']['title']} > {s['metadata']['section']}"
                                         for s in sources]})
-            mark = ("ok" if r["correct"] else "--") if answerable else ("abstain" if r["refused"] else "ANSWERED")
             print(f"  {q['id']} {mark:8} {secs:5.1f}s  {text[:90]!r}")
     finally:
         unload(cfg)  # free VRAM for the next model or for other use
 
-    A = [d for d in details if d["answerable"]]
+    P = [d for d in details if d["kind"] == "points"]
+    A = [d for d in details if d["answerable"] and d["kind"] == "answer"]
     U = [d for d in details if not d["answerable"]]
     C = [d for d in A if d["context_hit"]]
 
     def rate(xs, key):
         return sum(1 for d in xs if key(d)) / len(xs) if xs else 0.0
+
+    def mean(xs, key):
+        return sum(key(d) for d in xs) / len(xs) if xs else 0.0
+
+    if P and not A and not U:
+        metrics = {
+            "coverage": mean(P, lambda d: d["coverage"]),
+            "context_coverage": mean(P, lambda d: d["context_points"]),
+            "point_support": (sum(len(d["supported_points"]) for d in P)
+                              / (sum(len(d["covered"]) for d in P) or 1)),
+            "declined": rate(P, lambda d: d["refused"]),
+            "invalid_citation": rate(P, lambda d: bool(d["invalid"]) or bool(d.get("more_invalid"))),
+            "mean_seconds": mean(P, lambda d: d["seconds"]),
+        }
+        if more:
+            metrics["coverage_with_more"] = mean(P, lambda d: d["coverage_with_more"])
+            metrics["more_point_support"] = (sum(len(d["more_supported"]) for d in P)
+                                             / (sum(len(d["more_covered"]) for d in P) or 1))
+            metrics["more_declined"] = rate(P, lambda d: d["more_refused"])
+        print(f"\n{len(P)} key-point questions, model {cfg.chat_model}, k={cfg.top_k}, "
+              f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
+        print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
+        return _save_answers(cfg, questions_path, label, metrics, details)
 
     metrics = {
         "correct": rate(A, lambda d: d["correct"]),
@@ -247,6 +293,10 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "") -> dict:
     print(f"\n{len(A)} answerable + {len(U)} unanswerable, model {cfg.chat_model}, k={cfg.top_k}, "
           f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
     print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
+    return _save_answers(cfg, questions_path, label, metrics, details)
+
+
+def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, details: list) -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-answers{'-' + label if label else ''}.json"
@@ -254,6 +304,31 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "") -> dict:
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
+
+
+def check_points(text: str, sources: list[dict], points: list[list[str]]) -> dict:
+    """Score an explanatory answer by the key points it covers.
+
+    points: one list of alternative phrasings per point, e.g.
+    [["50 Cent"], ["indictment", "investigation"]]. A point is covered if any
+    phrasing appears in the answer (substring after normalizing, so
+    "homophob" matches "homophobic"), and supported if that phrasing also
+    appears in a source the answer cites."""
+    from .aliases import norm
+    answer = norm(text)
+    cites = sorted({int(n) for n in CITE.findall(text)})
+    invalid = [n for n in cites if not 1 <= n <= len(sources)]
+    cited = norm(" ".join(f"{sources[n - 1]['metadata']['title']} {sources[n - 1]['text']}"
+                          for n in cites if 1 <= n <= len(sources)))
+    covered, supported = [], []
+    for alts in points:
+        hit = next((a for a in alts if norm(a) in answer), None)
+        if hit is not None:
+            covered.append(hit)
+            if norm(hit) in cited:
+                supported.append(hit)
+    return {"covered": covered, "supported_points": supported, "coverage": len(covered) / len(points),
+            "cites": cites, "invalid": invalid, "refused": bool(REFUSAL.search(text))}
 
 
 def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
