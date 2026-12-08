@@ -114,9 +114,11 @@ Hybrid is no worse than vector search on any metric and ahead by one question at
 
 Alias expansion, same questions: vector search with aliases scores hit@1 0.88, hit@10 0.95, MRR 0.91. That is one question better than vector alone ("What was Jay Dee's debut solo album?" moved from rank 4 to 1), with none worse.
 
+Reranking (`RERANK=1`): a cross-encoder, bge-reranker-base as an int8 ONNX model run on the CPU through onnxruntime, reorders the top 30 candidates. With aliases on, it lowered hit@1 for both vector (0.88 to 0.81) and hybrid (0.86 to 0.81); hybrid plus reranking reached hit@3 0.98. Most of its rank-1 losses put the artist's article above the album article for "describe the album" questions. It is off by default.
+
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 
@@ -145,6 +147,7 @@ hiphop_rag/
   bm25.py       keyword search and rank fusion
   retrieve.py   vector / bm25 / hybrid retrieval, shared by ask and eval
   aliases.py    alias table from Wikipedia redirects, query expansion
+  rerank.py     cross-encoder reranking (onnxruntime, CPU)
   answer.py     prompt and generation
   evaluate.py   retrieval metrics
 data/seeds.txt  extra articles to always include

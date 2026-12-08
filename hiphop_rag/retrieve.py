@@ -4,6 +4,8 @@ Modes:
   vector  embeddings in Chroma (cosine)
   bm25    keyword search (bm25.py)
   hybrid  both, fused with Reciprocal Rank Fusion
+Then, optionally: alias expansion before (aliases.py) and cross-encoder
+reranking after (rerank.py).
 """
 from . import bm25
 from .config import RETRIEVERS as MODES, Config
@@ -50,6 +52,13 @@ class Retriever:
 
     def search(self, question: str, k: int, where: dict | None = None) -> list[dict]:
         question = self.rewrite(question)
+        if not self.cfg.rerank:
+            return self.first_stage(question, k, where)
+        from .rerank import rerank
+        hits = self.first_stage(question, max(k, self.cfg.rerank_depth), where)
+        return rerank(self.cfg, question, hits)[:k]
+
+    def first_stage(self, question: str, k: int, where: dict | None = None) -> list[dict]:
         if self.mode == "vector":
             return self.store.search(self.embedder.embed_query(question), k, where)
         if self.mode == "bm25":

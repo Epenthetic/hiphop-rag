@@ -40,7 +40,9 @@ def generate(cfg: Config, messages: list[dict]) -> str:
 def print_sources(hits: list[dict]) -> None:
     for n, h in enumerate(hits, 1):
         m = h["metadata"]
-        if "rrf" in h:
+        if "rerank" in h:
+            how = f"rerank {h['rerank']:.2f}"
+        elif "rrf" in h:
             how = f"rrf {h['rrf']:.4f}"
         elif "score" in h:
             how = f"bm25 {h['score']:.2f}"

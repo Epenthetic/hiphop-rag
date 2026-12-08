@@ -420,3 +420,14 @@ def test_alias_selection_and_expansion():
     assert aliases.expand("Did Sean Combs record as Puff Daddy?", table) == \
         "Did Sean Combs record as Puff Daddy?"   # name already in the query
     assert aliases.expand("nothing here", table) == "nothing here"
+
+
+def test_rerank_reorders_head_only():
+    from hiphop_rag.rerank import rerank
+    hits = [{"id": f"c{i}", "text": f"chunk {i}", "metadata": {"title": f"T{i}", "section": "S"}}
+            for i in range(5)]
+    rcfg = replace(CFG, rerank_depth=3)
+    # Fake scorer: prefers higher chunk numbers
+    out = rerank(rcfg, "q", hits, scorer=lambda q, ps: [float(p[-1]) for p in ps])
+    assert [h["id"] for h in out] == ["c2", "c1", "c0", "c3", "c4"]
+    assert out[0]["rerank"] == 2.0 and "rerank" not in out[3]

@@ -49,6 +49,11 @@ class Config:
     fusion: str = _env("FUSION", "chunk")
     # Append article names for aliases found in the query (aliases.py)
     aliases: bool = _env("ALIASES", "1") == "1"
+    # Cross-encoder reranking of the first-stage top RERANK_DEPTH (rerank.py)
+    rerank: bool = _env("RERANK", "0") == "1"
+    rerank_depth: int = int(_env("RERANK_DEPTH", "30"))
+    rerank_repo: str = _env("RERANK_REPO", "Xenova/bge-reranker-base")
+    rerank_file: str = _env("RERANK_FILE", "onnx/model_int8.onnx")
 
     @property
     def pages_path(self) -> Path:
@@ -82,6 +87,9 @@ class Config:
             "fusion_depth": self.fusion_depth,
             "fusion": self.fusion,
             "aliases": self.aliases,
+            "rerank": self.rerank,
+            "rerank_depth": self.rerank_depth,
+            "rerank_model": f"{self.rerank_repo}/{self.rerank_file}" if self.rerank else None,
         }
 
 
