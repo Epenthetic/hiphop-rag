@@ -1,28 +1,28 @@
 {"id": "ex01", "question": "How was Aquemini recorded and who worked on the production?", "expected": ["Aquemini"]}
 {"id": "ex02", "question": "What was the background behind J Dilla making Donuts?", "expected": ["Donuts (album)"]}
-{"id": "ex03", "question": "Which album did Sean Combs release as Puff Daddy in 1997?", "expected": ["No Way Out (Puff Daddy album)"]}
+{"id": "ex03", "question": "Which album did Sean Combs release as Puff Daddy in 1997?", "expected": ["No Way Out (Puff Daddy album)", "Bad Boy Records", "Can't Nobody Hold Me Down", "I'll Be Missing You", "It's All About the Benjamins", "Sean Combs", "Been Around the World", "Forever (Puff Daddy album)", "The Saga Continues...", "Deric Angelettie", "Life Story (album)", "Press Play (album)"]}
 {"id": "ex04", "question": "How did critics react to The College Dropout?", "expected": ["The College Dropout"]}
 {"id": "ex05", "question": "What is the history of the Soulquarians collective?", "expected": ["Soulquarians"]}
 {"id": "ex06", "question": "How did Madlib and MF Doom end up working on Madvillainy?", "expected": ["Madvillainy"]}
 {"id": "ex07", "question": "What caused the delays before Clipse released Hell Hath No Fury?", "expected": ["Hell Hath No Fury (Clipse album)"]}
-{"id": "ex08", "question": "Where did crunk originate?", "expected": ["Crunk"]}
+{"id": "ex08", "question": "Where did crunk originate?", "expected": ["Crunk", "Southern hip-hop"]}
 {"id": "ex09", "question": "What was Chris Brown's first hit single?", "expected": ["Chris Brown"], "answer": "Run It!"}
 {"id": "ex10", "question": "Who sang the song, 'Because I got high?'", "expected": ["Afroman", "Because I Got High (album)"], "answer": "Afroman"}
 {"id": "ex11", "question": "Which rapper is the son of another popular rapper had there own show on Nickelodeon", "expected": ["Romeo Miller", "Master P"], "answer": "Lil' Romeo (Romeo Miller), son of Master P; the show was Romeo! (2002)"}
-{"id": "ex14", "question": "Which song, performed by D4l is an eponymously well-known candy", "expected": ["Laffy Taffy (song)", "D4L", "Down for Life (album)"], "answer": "Laffy Taffy"}
+{"id": "ex14", "question": "Which song, performed by D4l is an eponymously well-known candy", "expected": ["Laffy Taffy (song)", "D4L", "Down for Life (album)", "Dem Franchize Boyz", "Shawty Lo"], "answer": "Laffy Taffy"}
 {"id": "ex15", "question": "The beat for which track, made by Dr Dre was first played for Eminem during there first studio meeting", "expected": ["My Name Is"], "answer": "My Name Is"}
-{"id": "ex16", "question": "Which rapper who later had a falling out Lil Wayne, famously took Lil Wayne under his wing at 9 years old and treated him like a son", "expected": ["Lil Wayne", "Birdman (rapper)"], "answer": "Birdman (met Wayne in 1991, signed him to Cash Money at 11)"}
-{"id": "ex17", "question": "What artist did Jaime Foxx caloborate with created a major hit although Foxx did not expect much after the recoriding session", "expected": ["Slow Jamz", "Kanye West", "Jamie Foxx", "The College Dropout", "Twista"], "answer": "Kanye West, 'Slow Jamz' (with Twista)"}
-{"id": "ex18", "question": "What's Eminem's alternate persona?", "expected": ["Eminem"], "answer": "Slim Shady"}
-{"id": "ex19", "question": "Which famous rapper married Beyonce", "expected": ["Beyoncé"], "answer": "Jay-Z"}
-{"id": "ex20", "question": "Which artist duo released Ms. Jackson", "expected": ["Ms. Jackson", "Outkast", "Stankonia"], "answer": "Outkast"}
-{"id": "ex21", "question": "Hoy in Herre", "expected": ["Hot in Herre", "Nelly", "Nellyville"], "answer": "Nelly (\"Hot in Herre\", from Nellyville, 2002)"}
-{"id": "ex22", "question": "Who produced 'Frontin'", "expected": ["Frontin'", "Pharrell Williams"], "answer": "The Neptunes (Pharrell Williams and Chad Hugo); Pharrell's 2003 debut single, featuring Jay-Z"}
-{"id": "ex23", "question": "Which label signed soulja boy'", "expected": ["Soulja Boy"], "answer": "Collipark Music, an imprint of Interscope Records"}
+{"id": "ex16", "question": "Which rapper who later had a falling out Lil Wayne, famously took Lil Wayne under his wing at 9 years old and treated him like a son", "expected": ["Lil Wayne", "Birdman (rapper)", "500 Degreez"], "answer": "Birdman (met Wayne in 1991, signed him to Cash Money at 11)"}
+{"id": "ex17", "question": "What artist did Jaime Foxx caloborate with created a major hit although Foxx did not expect much after the recoriding session", "expected": ["Slow Jamz", "Kanye West", "Jamie Foxx", "The College Dropout", "Twista", "Kamikaze (Twista album)"], "answer": "Kanye West, 'Slow Jamz' (with Twista)"}
+{"id": "ex18", "question": "What's Eminem's alternate persona?", "expected": ["Eminem", "D12", "Slim Shady EP", "The Slim Shady LP", "Forgot About Dre", "The Marshall Mathers LP", "Cleanin' Out My Closet", "Shady Records", "The Eminem Show", "Encore (Eminem song)", "Just Lose It", "Relapse (Eminem album)", "3 a.m. (Eminem song)", "We Made You"], "answer": "Slim Shady"}
+{"id": "ex19", "question": "Which famous rapper married Beyonce", "expected": ["Beyoncé", "Jay-Z", "All Money Is Legal", "'03 Bonnie & Clyde", "CeeLo Green", "Run This Town"], "answer": "Jay-Z"}
+{"id": "ex20", "question": "Which artist duo released Ms. Jackson", "expected": ["Ms. Jackson", "Outkast", "Stankonia", "Erykah Badu", "Big Boi", "Better on the Other Side", "Big Boi and Dre Present... Outkast"], "answer": "Outkast"}
+{"id": "ex21", "question": "Hoy in Herre", "expected": ["Hot in Herre", "Nelly", "Nellyville", "Tarantula (Mystikal album)", "Dilemma (Nelly song)", "Pharrell Williams", "Without Me (Eminem song)", "On Fire (Lloyd Banks song)"], "answer": "Nelly (\"Hot in Herre\", from Nellyville, 2002)"}
+{"id": "ex22", "question": "Who produced 'Frontin'", "expected": ["Frontin'", "Pharrell Williams", "Clones (album)"], "answer": "The Neptunes (Pharrell Williams and Chad Hugo); Pharrell's 2003 debut single, featuring Jay-Z"}
+{"id": "ex23", "question": "Which label signed soulja boy'", "expected": ["Soulja Boy", "Crank That (Soulja Boy)", "Souljaboytellem.com", "Yahhh!", "ISouljaBoyTellem"], "answer": "Collipark Music, an imprint of Interscope Records"}
 {"id": "ex24", "question": "When did Ciara release her first single", "expected": ["Ciara"], "answer": "\"Goodies\" featuring Petey Pablo, June 8, 2004"}
-{"id": "ex25", "question": "Get it Shawty and Southside", "expected": ["Lloyd (singer)"], "answer": "Lloyd"}
-{"id": "ex26", "question": "Oh Boy", "expected": ["Oh Boy (Cam'ron song)", "Cam'ron", "Come Home with Me", "Juelz Santana"], "answer": "Cam'ron featuring Juelz Santana (2002)"}
-{"id": "cl27", "category": "alias", "question": "What was Yasiin Bey's first solo album?", "expected": ["Black on Both Sides", "Yasiin Bey"], "answer": "Black on Both Sides (1999)"}
+{"id": "ex25", "question": "Get it Shawty and Southside", "expected": ["Lloyd (singer)", "Murder Inc. Records"], "answer": "Lloyd"}
+{"id": "ex26", "question": "Oh Boy", "expected": ["Oh Boy (Cam'ron song)", "Cam'ron", "Come Home with Me", "Juelz Santana", "Hey Ma (Cam'ron song)", "The Source Presents: Hip Hop Hits, Vol. 6", "The Diplomats"], "answer": "Cam'ron featuring Juelz Santana (2002)"}
+{"id": "cl27", "category": "alias", "question": "What was Yasiin Bey's first solo album?", "expected": ["Black on Both Sides", "Yasiin Bey", "The Ecstatic"], "answer": "Black on Both Sides (1999)"}
 {"id": "cl28", "category": "alias", "question": "What was Jay Dee's debut solo album?", "expected": ["Welcome 2 Detroit", "J Dilla", "Donuts (album)"], "answer": "Welcome 2 Detroit (2001)"}
 {"id": "cl29", "category": "alias", "question": "What was Puff Daddy's first album?", "expected": ["No Way Out (Puff Daddy album)", "Sean Combs", "Can't Nobody Hold Me Down", "I'll Be Missing You", "It's All About the Benjamins", "Been Around the World", "The Lox", "The Saga Continues...", "Forever (Puff Daddy album)"], "answer": "No Way Out (1997)"}
 {"id": "cl30", "category": "alias", "question": "Which album did MF Doom put out as Viktor Vaughn in 2003?", "expected": ["Vaudeville Villain", "MF Doom", "Madvillainy", "Take Me to Your Leader (King Geedorah album)"], "answer": "Vaudeville Villain"}
@@ -32,10 +32,10 @@
 {"id": "cl34", "category": "ordinary-title", "question": "When did Things Fall Apart come out?", "expected": ["Things Fall Apart (album)", "The Roots", "Erykah Badu", "Soulquarians", "You Got Me (The Roots song)", "Phrenology (album)", "DJ Jazzy Jeff"], "answer": "February 23, 1999 (The Roots)"}
 {"id": "cl35", "category": "ordinary-title", "question": "Who released The Cool?", "expected": ["Lupe Fiasco's The Cool", "Lupe Fiasco", "Hip Hop Saved My Life", "Paris, Tokyo", "Straight to the Bank", "Superstar (Lupe Fiasco song)", "Matthew Santos"], "answer": "Lupe Fiasco (2007)"}
 {"id": "cl36", "category": "ordinary-title", "question": "Which producers worked on The Blueprint?", "expected": ["The Blueprint", "The Blueprint 2: The Gift & The Curse"], "answer": "Mainly Kanye West, Just Blaze and Bink, plus Timbaland, Trackmasters and Eminem"}
-{"id": "cl37", "category": "song", "question": "Who produced Drop It Like It's Hot?", "expected": ["Drop It Like It's Hot", "Pharrell Williams", "Carry Out"], "answer": "The Neptunes (Pharrell Williams and Chad Hugo)"}
+{"id": "cl37", "category": "song", "question": "Who produced Drop It Like It's Hot?", "expected": ["Drop It Like It's Hot", "Pharrell Williams", "Carry Out", "R&G (Rhythm & Gangsta): The Masterpiece"], "answer": "The Neptunes (Pharrell Williams and Chad Hugo)"}
 {"id": "cl38", "category": "song", "question": "Who's featured on Big Pimpin'?", "expected": ["Big Pimpin'", "Timbaland", "Southern hip-hop", "Jay-Z", "UGK", "Pimp C"], "answer": "UGK (Bun B and Pimp C)"}
-{"id": "cl39", "category": "song", "question": "Who sings the hook on Gold Digger?", "expected": ["Gold Digger (Kanye West song)", "Late Registration"], "answer": "Jamie Foxx"}
-{"id": "cl40", "category": "song", "question": "Who is Ms. Jackson about?", "expected": ["Ms. Jackson", "Erykah Badu"], "answer": "Erykah Badu's mother; André 3000 had a child with Badu"}
+{"id": "cl39", "category": "song", "question": "Who sings the hook on Gold Digger?", "expected": ["Gold Digger (Kanye West song)", "Late Registration", "Jamie Foxx"], "answer": "Jamie Foxx"}
+{"id": "cl40", "category": "song", "question": "Who is Ms. Jackson about?", "expected": ["Ms. Jackson", "Erykah Badu", "Outkast"], "answer": "Erykah Badu's mother; André 3000 had a child with Badu"}
 {"id": "cl41", "category": "song", "question": "Who is on Get Low with Lil Jon?", "expected": ["Get Low (Lil Jon & the East Side Boyz song)", "Lil Jon", "Ying Yang Twins"], "answer": "The East Side Boyz and Ying Yang Twins"}
 {"id": "cl42", "category": "song", "question": "What does Jesus Walks sample?", "expected": ["Jesus Walks"], "answer": "\"Walk with Me\" by the ARC Choir"}
 {"id": "cl43", "category": "two-article", "question": "Which label put out both Black on Both Sides and Quality?", "expected": ["Black on Both Sides", "Quality (Talib Kweli album)", "Yasiin Bey", "Talib Kweli", "Soundbombing II"], "answer": "Rawkus Records"}

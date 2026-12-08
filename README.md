@@ -98,16 +98,16 @@ CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag eval --lab
 - `bm25`: keyword search, written out in `hiphop_rag/bm25.py` (k1 1.5, b 0.75). It indexes each chunk's "Title > Section" prefix plus text. The index is built from `data/chunks.jsonl` on first use (about 3 s) and cached in `data/bm25.pkl` until the chunks change.
 - `hybrid`: the top `FUSION_DEPTH` (default 50) from each, merged with Reciprocal Rank Fusion: each chunk scores the sum of 1/(60 + rank) over the lists it appears in. RRF uses ranks only, so BM25 scores and cosine distances never have to be put on one scale. `FUSION=article` fuses each list's distinct-article ranks instead of chunk ranks, then returns each article's best chunk first.
 
-Each eval run reports two views: chunk rank (position of the first right chunk among the top 10 chunks, which is what the model sees) and article rank (position among distinct articles). Results on the 43-question set, article view (2026-12-07):
+Each eval run reports two views: chunk rank (position of the first right chunk among the top 10 chunks, which is what the model sees) and article rank (position among distinct articles). Results on the 43-question set, article view, after an audit that added every article stating each answer to `expected` (2026-12-07):
 
-| Retriever | hit@1 | hit@5 | hit@10 | MRR |
-|---|---|---|---|---|
-| vector | 0.84 | 0.95 | 0.95 | 0.89 |
-| bm25 | 0.63 | 0.93 | 0.98 | 0.77 |
-| hybrid, chunk fusion | 0.84 | 0.93 | 0.98 | 0.89 |
-| hybrid, article fusion | 0.81 | 0.95 | 0.98 | 0.89 |
+| Retriever | hit@1 | hit@3 | hit@5 | hit@10 | MRR |
+|---|---|---|---|---|---|
+| vector | 0.86 | 0.93 | 0.95 | 0.95 | 0.90 |
+| bm25 | 0.65 | 0.93 | 0.95 | 0.98 | 0.79 |
+| hybrid, chunk fusion | 0.86 | 0.95 | 0.95 | 0.98 | 0.91 |
+| hybrid, article fusion | 0.86 | 0.95 | 0.95 | 0.98 | 0.91 |
 
-Neither hybrid variant beats vector search at rank 1 or on MRR; their gain is one question at rank 10. Every difference in the table is one or two questions, so vector stays the default.
+Hybrid is no worse than vector search on any metric and ahead by one question at hit@3 and hit@10 (one question = 2.3 points), which is too small to call an improvement, so vector stays the default.
 
 ## Settings
 
