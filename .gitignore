@@ -5,6 +5,7 @@ data/*.jsonl
 eval/results/
 data/*.sqlite
 data/*.tmp
+data/*.pkl
 
 # Private notes, not for the repo
 CLAUDE.md

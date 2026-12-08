@@ -334,3 +334,48 @@ def test_song_year_and_style_categories():
     f = ingest.song_facts(changes, known_artists=frozenset({"Tupac Shakur"}))
     assert f["year"] == 1998 and f["artists"] == ["Tupac Shakur"]
     assert ingest.song_facts(["2005 songs", "American novelty songs", "Film theme songs"])["artists"] == []
+
+
+def test_tokenize():
+    from hiphop_rag.bm25 import tokenize
+    assert tokenize("Beyoncé's \u201cFrontin'\u201d, don't Jay-Z") == \
+        ["beyonce", "frontin", "dont", "jay", "z"]
+
+
+def test_bm25_ranks_rare_terms_and_filters():
+    from hiphop_rag.bm25 import BM25
+    def c(i, text, t="album"):
+        return {"id": i, "text": text, "embed_text": text,
+                "metadata": {"title": i, "page_type": t}}
+    idx = BM25([c("a", "the album was recorded in Atlanta"),
+                c("b", "the album the album the album"),
+                c("c", "Southside is a nickname from Atlanta", "artist")])
+    assert [h["id"] for h in idx.search("Southside album", 3)][0] == "c"
+    assert [h["id"] for h in idx.search("Atlanta", 3, where={"page_type": "album"})] == ["a"]
+    assert idx.search("zzz", 3) == []
+
+
+def test_rrf_rewards_agreement():
+    from hiphop_rag.bm25 import rrf
+    a = [{"id": "x"}, {"id": "y"}, {"id": "z"}]
+    b = [{"id": "y"}, {"id": "w"}]
+    assert [h["id"] for h in rrf([a, b], 3)] == ["y", "x", "w"]
+
+
+def test_bm25_and_hybrid_retrieval(cfg, capsys):
+    from hiphop_rag import bm25
+    chunk.run(cfg)
+    store.run_index(cfg)
+    first = bm25.load(cfg)
+    assert bm25.load(cfg).lengths == first.lengths   # served from the pickle
+    assert (cfg.data_dir / "bm25.pkl").exists()
+
+    for mode in ("bm25", "hybrid"):
+        mcfg = replace(cfg, retriever=mode)
+        hits = retrieve(mcfg, "label founded by brothers selling mixtapes", k=3)
+        assert hits[0]["metadata"]["title"] == "Test Label Records"
+        qfile = cfg.data_dir / "q.jsonl"
+        qfile.write_text(json.dumps({"id": "a", "question": "producer borrowed sampler Detroit",
+                                     "expected": ["Test Producer"]}))
+        assert evaluate.run(mcfg, qfile, label=mode)["hit@1"] == 1.0
+        assert f"retriever {mode}" in capsys.readouterr().out

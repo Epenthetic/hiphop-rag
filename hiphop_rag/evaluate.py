@@ -15,8 +15,7 @@ import time
 from pathlib import Path
 
 from .config import Config
-from .embed import get_embedder
-from .store import Store
+from .retrieve import Retriever
 
 KS = (1, 3, 5, 10)
 
@@ -42,11 +41,10 @@ def score(ranks: list[int | None]) -> dict:
 
 def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
     questions = load_questions(questions_path)
-    embedder = get_embedder(cfg)
-    store = Store(cfg, embedder.name)
+    retriever = Retriever(cfg)
 
     # Catch typos in expected titles before they show up as fake misses
-    indexed = store.titles()
+    indexed = retriever.titles()
     for q in questions:
         missing = [t for t in q["expected"] if t not in indexed]
         if missing:
@@ -55,7 +53,7 @@ def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
     depth = max(KS)
     ranks, details = [], []
     for q in questions:
-        hits = store.search(embedder.embed_query(q["question"]), depth)
+        hits = retriever.search(q["question"], depth)
         titles = [h["metadata"]["title"] for h in hits]
         rank = first_hit_rank(titles, set(q["expected"]))
         ranks.append(rank)
@@ -64,7 +62,8 @@ def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
                         "top5": list(dict.fromkeys(titles))[:5]})
 
     metrics = score(ranks)
-    print(f"\n{len(questions)} questions, embedder {embedder.name}, "
+    print(f"\n{len(questions)} questions, retriever {retriever.mode}, "
+          f"embedder {cfg.embedder}:{cfg.embed_model}, "
           f"chunk {cfg.chunk_words}/{cfg.overlap_words}")
     print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
 

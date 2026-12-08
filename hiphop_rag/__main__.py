@@ -1,8 +1,9 @@
 """Command line: python -m hiphop_rag <command>"""
 import argparse
+from dataclasses import replace
 from pathlib import Path
 
-from .config import CFG, ROOT
+from .config import CFG, RETRIEVERS, ROOT
 
 
 def main() -> None:
@@ -24,12 +25,15 @@ def main() -> None:
     s.add_argument("-k", type=int, help=f"chunks to retrieve (default {CFG.top_k})")
     s.add_argument("--retrieve-only", action="store_true",
                    help="show retrieved chunks without calling the LLM")
+    s.add_argument("--retriever", choices=RETRIEVERS, help=f"default {CFG.retriever}")
 
     s = sub.add_parser("eval", help="measure retrieval against a question set")
     s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
     s.add_argument("--label", default="", help="name for this run, e.g. 'chunk200'")
+    s.add_argument("--retriever", choices=RETRIEVERS, help=f"default {CFG.retriever}")
 
     args = p.parse_args()
+    cfg = replace(CFG, retriever=args.retriever) if getattr(args, "retriever", None) else CFG
     if args.cmd == "ingest":
         from . import ingest
         ingest.run(CFG, args.limit, args.refresh)
@@ -41,10 +45,10 @@ def main() -> None:
         store.run_index(CFG, args.reset)
     elif args.cmd == "ask":
         from . import answer
-        answer.run(CFG, args.question, args.k, args.retrieve_only)
+        answer.run(cfg, args.question, args.k, args.retrieve_only)
     elif args.cmd == "eval":
         from . import evaluate
-        evaluate.run(CFG, args.questions, args.label)
+        evaluate.run(cfg, args.questions, args.label)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+RETRIEVERS = ("vector", "bm25", "hybrid")
 
 
 def _env(name: str, default: str) -> str:
@@ -40,6 +41,10 @@ class Config:
 
     # Retrieval
     top_k: int = int(_env("TOP_K", "6"))
+    # vector, bm25 or hybrid (see retrieve.py)
+    retriever: str = _env("RETRIEVER", "vector")
+    # In hybrid mode, how many results from each method go into the fusion
+    fusion_depth: int = int(_env("FUSION_DEPTH", "50"))
 
     @property
     def pages_path(self) -> Path:
@@ -65,6 +70,8 @@ class Config:
             "chunk_words": self.chunk_words,
             "overlap_words": self.overlap_words,
             "collection": self.collection,
+            "retriever": self.retriever,
+            "fusion_depth": self.fusion_depth,
         }
 
 

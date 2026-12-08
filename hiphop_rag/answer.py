@@ -2,8 +2,7 @@
 import requests
 
 from .config import Config
-from .embed import get_embedder
-from .store import Store
+from .retrieve import Retriever
 
 SYSTEM_PROMPT = """You answer questions about hip-hop using only the numbered sources provided.
 
@@ -16,9 +15,7 @@ Rules:
 
 def retrieve(cfg: Config, question: str, k: int | None = None,
              where: dict | None = None) -> list[dict]:
-    embedder = get_embedder(cfg)
-    store = Store(cfg, embedder.name)
-    return store.search(embedder.embed_query(question), k or cfg.top_k, where)
+    return Retriever(cfg).search(question, k or cfg.top_k, where)
 
 
 def build_messages(question: str, hits: list[dict]) -> list[dict]:
@@ -43,8 +40,13 @@ def generate(cfg: Config, messages: list[dict]) -> str:
 def print_sources(hits: list[dict]) -> None:
     for n, h in enumerate(hits, 1):
         m = h["metadata"]
-        print(f"  [{n}] {m['title']} > {m['section']}  "
-              f"(distance {h['distance']:.3f})  {m['url']}")
+        if "rrf" in h:
+            how = f"rrf {h['rrf']:.4f}"
+        elif "score" in h:
+            how = f"bm25 {h['score']:.2f}"
+        else:
+            how = f"distance {h['distance']:.3f}"
+        print(f"  [{n}] {m['title']} > {m['section']}  ({how})  {m['url']}")
 
 
 def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:

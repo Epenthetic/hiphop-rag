@@ -2,7 +2,7 @@
 
 Question answering over Wikipedia articles on hip-hop from 1997 to 2009, using retrieval-augmented generation (RAG). Everything runs locally: Ollama for embeddings and generation, Chroma for vector search.
 
-Phase 1 is plain vector retrieval with a retrieval evaluation harness. Later phases add hybrid search (BM25), alias handling, reranking, and a structured credits database with query routing.
+Phase 1 is plain vector retrieval with a retrieval evaluation harness. Phase 2 has started: BM25 keyword search and a hybrid of the two are available, but vector search stays the default because hybrid did not beat it on the current question set (see Retrieval modes). Still to come: alias handling, reranking, and a structured credits database with query routing.
 
 ## How it works
 
@@ -15,7 +15,7 @@ question ──embed──> nearest chunks ──> prompt with numbered sources 
 - **ingest**: pulls every article linked from the "<year> in hip hop music" overview pages, keeps the albums, songs, artists, producers and labels (decided by Wikipedia categories), and adds anything in `data/seeds.txt`. Each page gets a primary type and a `roles` list: someone who performs on their own records is an `artist` with `producer` as a secondary role; someone who only makes tracks for others is a `producer`. Album and song year, artists, producers (and song writers) and label come from category names. Everything fetched is cached in `data/cache.sqlite` with its Wikipedia revision id, so a re-run downloads only what is new.
 - **chunk**: splits each article on its section headings, then into ~300-word chunks with 50 words of overlap. Reference, chart and link sections are dropped. Track listing and personnel sections are tagged `kind=structured`.
 - **index**: embeds `"Title > Section\n<text>"` for each chunk and stores the vector with its metadata.
-- **ask**: retrieves the top k chunks and has the model answer from those only, with citations.
+- **ask**: retrieves the top k chunks and has the model answer from those only, with citations. `--retriever vector|bm25|hybrid` picks the search method.
 - **eval**: measures whether the right article comes back for each question in your question set (hit@1/3/5/10 and MRR). Each run is saved to `eval/results/` with the settings used.
 
 ## Setup
@@ -90,9 +90,27 @@ CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag eval --lab
 
 (`chunk` overwrites `data/chunks.jsonl`, so re-run it before switching back.)
 
+## Retrieval modes
+
+`--retriever` on `ask` and `eval` (or `RETRIEVER=`) selects:
+
+- `vector` (default): nomic-embed-text embeddings in Chroma, cosine distance.
+- `bm25`: keyword search, written out in `hiphop_rag/bm25.py` (k1 1.5, b 0.75). It indexes each chunk's "Title > Section" prefix plus text. The index is built from `data/chunks.jsonl` on first use (about 3 s) and cached in `data/bm25.pkl` until the chunks change.
+- `hybrid`: the top `FUSION_DEPTH` (default 50) from each, merged with Reciprocal Rank Fusion: each chunk scores the sum of 1/(60 + rank) over the lists it appears in. RRF uses ranks only, so BM25 scores and cosine distances never have to be put on one scale.
+
+Results on the 24-question set (2026-12-07):
+
+| Retriever | hit@1 | hit@5 | hit@10 | MRR |
+|---|---|---|---|---|
+| vector | 0.83 | 0.92 | 0.92 | 0.87 |
+| bm25 | 0.54 | 0.88 | 0.96 | 0.69 |
+| hybrid | 0.83 | 0.88 | 0.92 | 0.86 |
+
+Hybrid moved one question up (rank 3 to 1) and one down (rank 1 to 9). Vector search already puts the right article first on 21 of 24 questions, so the set has little room to show a gain. It needs more questions that hinge on exact words (nicknames, bare song titles) before hybrid can be judged.
+
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 
@@ -118,7 +136,9 @@ hiphop_rag/
   chunk.py      section-aware chunking
   embed.py      Ollama embedder, hash embedder for tests
   store.py      Chroma wrapper and the index command
-  answer.py     retrieval, prompt, generation
+  bm25.py       keyword search and rank fusion
+  retrieve.py   vector / bm25 / hybrid retrieval, shared by ask and eval
+  answer.py     prompt and generation
   evaluate.py   retrieval metrics
 data/seeds.txt  extra articles to always include
 eval/           question sets and saved results
