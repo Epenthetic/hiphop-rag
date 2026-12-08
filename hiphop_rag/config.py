@@ -66,6 +66,15 @@ class Config:
     rerank_repo: str = _env("RERANK_REPO", "Xenova/bge-reranker-base")
     rerank_file: str = _env("RERANK_FILE", "onnx/model_int8.onnx")
 
+    # Optional web lookup through a cloud model (web_lookup.py). Off unless the
+    # app owner sets WEB_LOOKUP to anthropic, openai or gemini AND that
+    # provider's key variable (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY).
+    web_lookup: str = _env("WEB_LOOKUP", "")
+    web_model: str = _env("WEB_MODEL", "")            # empty: the provider default in web_lookup.py
+    web_max_searches: int = int(_env("WEB_MAX_SEARCHES", "3"))     # searches per lookup
+    web_max_snippets: int = int(_env("WEB_MAX_SNIPPETS", "5"))     # kept after filtering
+    web_hourly_limit: int = int(_env("WEB_LOOKUP_HOURLY_LIMIT", "30"))  # all visitors together
+
     @property
     def pages_path(self) -> Path:
         return self.data_dir / "pages.jsonl"

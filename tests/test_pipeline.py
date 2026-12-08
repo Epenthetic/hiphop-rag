@@ -535,7 +535,7 @@ def test_web_ui_serves_page_and_answers_retrieve_only(cfg):
     import urllib.request
     from http.server import HTTPServer
     from hiphop_rag import web
-    cfg = replace(cfg, router=False, aliases=False)
+    cfg = replace(cfg, router=False, aliases=False, web_lookup="")
     chunk.run(cfg)
     store.run_index(cfg)
     server = HTTPServer(("127.0.0.1", 0), web.make_handler(cfg))
@@ -555,9 +555,15 @@ def test_web_ui_serves_page_and_answers_retrieve_only(cfg):
             assert "script-src 'self'" in r.headers["Content-Security-Policy"]
         with urllib.request.urlopen(base + "/app.js") as r:
             assert b"textContent" in r.read()
+        with urllib.request.urlopen(base + "/api/config") as r:
+            assert json.loads(r.read()) == {"web": None}       # web lookup off by default
         code, data = post(json.dumps({"question": "label founded by brothers selling mixtapes",
                                       "retrieve_only": True}).encode())
         assert code == 200 and data["answer"] is None
+        assert data["web"] is None
+        code, w = post(json.dumps({"question": "label founded by brothers", "retrieve_only": True,
+                                   "web": True}).encode())
+        assert code == 200 and w["web"] is None                   # not configured: ignored
         assert data["sources"][0]["title"] == "Test Label Records" and data["sources"][0]["n"] == 1
         assert post(b"question=x", "application/x-www-form-urlencoded")[0] == 415
         assert post(json.dumps({"question": "x" * 501}).encode())[0] == 400

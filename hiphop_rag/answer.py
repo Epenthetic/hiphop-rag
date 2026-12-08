@@ -23,6 +23,11 @@ Rules:
 - Keep the answer short and direct.
 - Earlier turns of the conversation are context only: cite only the numbered sources in the latest message."""
 
+# Added only when web lookup supplied sources, so ordinary answers keep the prompt the evals measured.
+WEB_RULE = """
+- Sources whose section starts with "Web:" come from a web search, not Wikipedia. Prefer the other sources;
+  use a web source only for facts they don't cover, and name its website when you do ("according to example.com")."""
+
 # Earlier turns used in a follow-up: enough to resolve "he" or "that album"
 # without letting an old topic dominate the search.
 HISTORY_TURNS = 2
@@ -91,7 +96,10 @@ def build_messages(question: str, hits: list[dict], history: list[dict] | None =
                f"from it cannot be cited. If these sources add nothing new, say so in one sentence.")
     else:
         ask = f"Question: {question}"
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    system = SYSTEM_PROMPT
+    if any(h["metadata"].get("kind") == "web" for h in hits):
+        system += WEB_RULE
+    messages = [{"role": "system", "content": system}]
     for t in (history or [])[-HISTORY_TURNS:]:
         messages.append({"role": "user", "content": f"Question: {t['question']}"})
         messages.append({"role": "assistant", "content": re.sub(r"\s*\[\d+\]", "", t["answer"])})
@@ -122,6 +130,8 @@ def how_found(h: dict) -> str:
     m = h["metadata"]
     if m.get("kind") == "credits":
         return "credits database"
+    if m.get("kind") == "web":
+        return "web lookup, kept by the local filter"
     if "rerank" in h:
         return f"rerank {h['rerank']:.2f}"
     if "rrf" in h:

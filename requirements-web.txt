@@ -1,0 +1,4 @@
+# Optional: only for the web lookup (WEB_LOOKUP). Install the one you use.
+anthropic
+openai
+google-genai

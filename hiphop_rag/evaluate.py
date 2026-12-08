@@ -389,3 +389,54 @@ def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
+
+
+def score_filter(labels: list[bool], kept: list[bool]) -> dict:
+    """Precision: of the snippets kept, how many should have been. Recall: of
+    the snippets that should be kept, how many were. Leaks: wrong snippets
+    kept (what the filter exists to stop)."""
+    tp = sum(a and b for a, b in zip(labels, kept))
+    leaks = sum(k and not a for a, k in zip(labels, kept))
+    return {"precision": tp / max(1, sum(kept)), "recall": tp / max(1, sum(labels)),
+            "kept": sum(kept), "leaks": leaks}
+
+
+def run_web_filter(cfg: Config, questions_path: Path, label: str = "") -> dict:
+    """Offline eval of the web lookup's local filter (eval/web_filter.jsonl):
+    labelled snippets, no provider call. Scores the anchor rule alone, the
+    local judge alone, and both (what the app uses). The judge is called per
+    mode, as the app would call it: with "both" it sees only anchored snippets."""
+    from dataclasses import replace
+    from . import web_lookup as wl
+    cases = load_questions(questions_path)
+    cfg_all = replace(cfg, web_max_snippets=1000)   # score the filter, not the cap
+    modes = {"anchor": (True, False), "judge": (False, True), "both": (True, True)}
+    labels, kept, details = [], {m: [] for m in modes}, []
+    for c in cases:
+        labels += [s["keep"] for s in c["snippets"]]
+        rows = [{"id": c["id"], "url": s["url"], "label": s["keep"], "trap": s.get("trap", "")}
+                for s in c["snippets"]]
+        for m, (anchor, use_judge) in modes.items():
+            snips = [wl.Snippet(s["url"], s.get("title", ""), s["text"], True, "eval") for s in c["snippets"]]
+            wl.filter_snippets(cfg_all, c["question"], snips, c["names"], anchor, use_judge)
+            for row, sn in zip(rows, snips):
+                row[m] = bool(sn.kept)
+                if m == "both":
+                    row["reason"] = sn.reason
+            kept[m] += [bool(sn.kept) for sn in snips]
+        details += rows
+    metrics = {m: score_filter(labels, kept[m]) for m in modes}
+    print(f"web filter: {len(cases)} questions, {len(labels)} snippets, {sum(labels)} should be kept")
+    for m, r in metrics.items():
+        print(f"  {m:7s} precision={r['precision']:.2f} recall={r['recall']:.2f} "
+              f"kept={r['kept']} leaks={r['leaks']}")
+    for d in details:
+        if d["both"] != d["label"]:
+            print(f"  {d['id']} label={d['label']} both={d['both']} [{d['trap']}] {d['url']}: {d['reason']}")
+    cfg.results_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = cfg.results_dir / f"{stamp}-webfilter{'-' + label if label else ''}.json"
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+                               "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
+    print(f"Saved {out}")
+    return metrics

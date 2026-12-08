@@ -137,7 +137,7 @@ Reranking (`RERANK=1`): a cross-encoder, bge-reranker-base as an int8 ONNX model
 
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `ROUTER`, `CHAT_CTX`, `CHAT_THINK`, `CHAT_SEED`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `ROUTER`, `CHAT_CTX`, `CHAT_THINK`, `CHAT_SEED`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`. Web lookup (off by default): `WEB_LOOKUP`, `WEB_MODEL`, `WEB_MAX_SEARCHES`, `WEB_MAX_SNIPPETS`, `WEB_LOOKUP_HOURLY_LIMIT`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 
@@ -227,6 +227,43 @@ The first six sources hold 93% of the points, so most misses on a first answer a
 
 Both models still decline "What made Ja Rule lose popularity?" on the first answer: none of the top six sources says he lost popularity in those words. The sentence that does ("took a toll on Ja Rule's prominence") ranks 16th for that question. Asking the follow-up "What role did his feud with 50 Cent play?" retrieves it first.
 
+## Optional web lookup
+
+Off by default; everything else runs locally. The owner of an instance can let visitors add web results to an answer through one cloud provider's search tool:
+
+| `WEB_LOOKUP` | key variable | search | snippet text |
+|---|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | Claude web search tool | quoted from the page (`cited_text`) |
+| `openai` | `OPENAI_API_KEY` | Responses API `web_search` | the provider's sentence citing the page |
+| `gemini` | `GEMINI_API_KEY` | Interactions API `google_search` | the provider's sentence citing the page |
+
+```bash
+pip install -r requirements-web.txt     # or just the one SDK you use
+export WEB_LOOKUP=anthropic ANTHROPIC_API_KEY=...
+python -m hiphop_rag serve
+```
+
+The key is read only from the environment and never reaches the page. When a provider and its key are both set, the page shows a "web lookup" checkbox, unticked, with a note that the question is sent to the named provider. Each lookup is billed to the owner's account: `WEB_LOOKUP_HOURLY_LIMIT` (default 30) caps lookups per hour across all visitors, `WEB_MAX_SEARCHES` (default 3) caps searches per lookup, and `WEB_MODEL` overrides the provider's default model. Claude requests enable server-side fallbacks, so an overloaded model falls back instead of failing. If the provider fails or the limit is reached, the answer comes from Wikipedia alone and the page says why.
+
+Only cited snippets enter the pipeline, never the provider's answer as a whole, and each one passes two local checks before the local model sees it as a source:
+1. **Anchor:** the snippet names the question's subject (router entities and the top local article titles). Snippets from blocked domains are dropped here; Reddit is blocked, because its terms forbid scraping and redistribution without consent.
+2. **Judge:** the local chat model reads each remaining snippet with the question and keeps it only if it is about the same subject (not a namesake) and helps answer the question, with a one-line reason. JSON-schema output, temperature 0. If the judge can't be reached, no web snippet is used.
+
+Kept snippets appear as numbered sources tagged "web"; the answer prompt tells the model to prefer the Wikipedia sources and to name the website when it uses a web one. Discarded snippets are listed under the answer with their reasons, unlinked.
+
+`eval --web-filter` scores the filter offline on `eval/web_filter.jsonl`: 44 snippets I wrote for 12 questions, 17 of which should be kept. The rest are namesake traps (Common law, New Year's Eve, a TI calculator, "the game" in football) and true facts about the right artist that don't answer the question.
+
+| filter | precision | recall | wrong snippets kept |
+|---|---|---|---|
+| anchor only | 0.44 | 1.00 | 22 of 27 |
+| judge only, qwen3.5:9b | 0.94 | 0.88 | 1 |
+| anchor + judge, qwen3.5:9b (the app) | 0.94 | 0.88 | 1 |
+| anchor + judge, qwen3.5:4b | 1.00 | 0.88 | 0 |
+
+The anchor rule alone barely filters: names like "Common", "Be" or "The Game" are ordinary words, so namesakes pass it. Its use is to drop clearly unrelated pages before the judge runs. Both judges rejected the same two snippets I labelled as keep: Nas signing to Def Jam in 2006 (for "how did the feud end?") and Lauryn Hill's Unplugged album (for "why no second studio album?"). Both are related context rather than direct answers, so those two labels are debatable. The set is small and synthetic: it tests the filter's logic, not live search results.
+
+Not covered by the tests: the three provider calls need keys and network access. They follow each provider's documented API and are untested against the live services here. The tests cover everything after the call (citation parsing, filtering, rate limiting, the UI path) with a fake provider and judge.
+
 ## Layout
 
 ```
@@ -245,6 +282,7 @@ hiphop_rag/
   router.py     sends credit questions to the database, the rest to retrieval
   answer.py     prompt and generation
   web.py        local web UI server (web.html, web.js)
+  web_lookup.py optional cloud web search, filtered by the local model
   evaluate.py   retrieval, context and answer metrics
 data/seeds.txt  extra articles to always include
 eval/           question sets and saved results

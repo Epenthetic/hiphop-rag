@@ -52,6 +52,8 @@ def main() -> None:
                    help="with --answers on a key-point set: add one 'more detail' turn per question")
     s.add_argument("--followups", action="store_true",
                    help="score retrieval for follow-up questions (eval/followups.jsonl format)")
+    s.add_argument("--web-filter", action="store_true",
+                   help="score the web lookup's local filter on labelled snippets (eval/web_filter.jsonl)")
 
     args = p.parse_args()
     cfg = replace(CFG, retriever=args.retriever) if getattr(args, "retriever", None) else CFG
@@ -78,7 +80,11 @@ def main() -> None:
         web.serve(cfg, args.host, args.port)
     elif args.cmd == "eval":
         from . import evaluate
-        if args.followups:
+        if args.web_filter:
+            if args.model:
+                cfg = replace(cfg, chat_model=args.model)
+            evaluate.run_web_filter(cfg, args.questions, args.label)
+        elif args.followups:
             evaluate.run_followups(cfg, args.questions, args.label)
         elif args.answers:
             if args.model:

@@ -1,9 +1,13 @@
 """A minimal local web UI: one page, one JSON endpoint, standard library only.
 
-GET  /          the page (web.html), /app.js its script (web.js)
-POST /api/ask   {"question": "...", "retrieve_only": false,
-                 "history": [{"question", "answer", "source_ids"}], "more": false}
-                -> {"question", "route", "searched", "answer", "sources", "source_ids"}
+GET  /            the page (web.html), /app.js its script (web.js)
+GET  /api/config  {"web": null | {"provider": label}}: whether the owner
+                  turned on the optional web lookup (web_lookup.py)
+POST /api/ask     {"question": "...", "retrieve_only": false,
+                   "history": [{"question", "answer", "source_ids"}], "more": false,
+                   "web": false}
+                  -> {"question", "route", "searched", "answer", "sources",
+                      "source_ids", "web": null | {"provider", "kept", "discarded", "error"}}
 
 The server keeps no conversation state: the page sends the earlier turns
 with each request.
@@ -15,6 +19,7 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from . import web_lookup
 from .answer import build_messages, gather, generate, how_found, search_text
 from .config import Config
 from .retrieve import Retriever
@@ -31,10 +36,12 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
 
 def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, router,
-        history: list[dict] | None = None, more: bool = False) -> dict:
+        history: list[dict] | None = None, more: bool = False,
+        web: bool = False, limiter: web_lookup.RateLimiter | None = None) -> dict:
     """One turn. history: earlier turns of this conversation, oldest first, as
     {"question", "answer", "source_ids"}. more: repeat the last question with
-    the next sources in the ranking instead of asking a new one."""
+    the next sources in the ranking instead of asking a new one. web: also run
+    the optional web lookup (only if the owner configured a provider)."""
     history = history or []
     if more:
         if not history:
@@ -48,15 +55,26 @@ def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, r
         searched = search_text(question, history)
     route, hits = gather(cfg, searched, cfg.top_k, retriever, router,
                          exclude=exclude, followup=bool(history))
+    web_result = None
+    provider = web_lookup.configured(cfg)
+    if web and provider and not retrieve_only:
+        if limiter is not None and not limiter.allow():
+            web_result = web_lookup.Lookup(provider, error="web lookup limit reached for this hour")
+        else:
+            entities = router.route(searched) if router is not None else None
+            web_result = web_lookup.lookup(cfg, provider, question, hits, entities)
+            hits = hits + web_lookup.as_sources(web_result.kept)
     sources = [{"n": n, "title": h["metadata"]["title"], "section": h["metadata"]["section"],
-                "url": h["metadata"]["url"], "how": how_found(h), "text": h["text"]}
+                "url": h["metadata"]["url"], "how": how_found(h), "text": h["text"],
+                "web": h["metadata"].get("kind") == "web"}
                for n, h in enumerate(hits, 1)]
     answer = None
     if hits and not retrieve_only:
         answer = generate(cfg, build_messages(question, hits, history, more=more))
     return {"question": question, "route": route if cfg.router else None,
             "searched": retriever.rewrite(searched), "answer": answer, "sources": sources,
-            "source_ids": [h["id"] for h in hits]}
+            "source_ids": [h["id"] for h in hits if h["metadata"].get("kind") != "web"],
+            "web": web_result.to_json() if web_result else None}
 
 
 def parse_history(raw) -> list[dict]:
@@ -88,6 +106,7 @@ def make_handler(cfg: Config):
         from .router import Router
         router = Router(cfg)
     files = {path: ((HERE / name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
+    limiter = web_lookup.RateLimiter(cfg.web_hourly_limit)
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body: bytes, ctype: str) -> None:
@@ -123,6 +142,10 @@ def make_handler(cfg: Config):
                 return
             if self.path in files:
                 self._send(200, *files[self.path])
+            elif self.path == "/api/config":
+                provider = web_lookup.configured(cfg)
+                self._json(200, {"web": {"provider": web_lookup.PROVIDERS[provider][2]}
+                                 if provider else None})
             else:
                 self._json(404, {"error": "not found"})
 
@@ -143,6 +166,7 @@ def make_handler(cfg: Config):
                 req = json.loads(self.rfile.read(length))
                 question = str(req.get("question", "")).strip()
                 more = bool(req.get("more"))
+                web = req.get("web") is True
             except (ValueError, AttributeError):
                 return self._json(400, {"error": "invalid JSON"})
             try:
@@ -155,7 +179,7 @@ def make_handler(cfg: Config):
                 return self._json(400, {"error": f"question must be 1-{MAX_QUESTION} characters"})
             try:
                 self._json(200, ask(cfg, question, bool(req.get("retrieve_only")), retriever, router,
-                                    history, more))
+                                    history, more, web=web, limiter=limiter))
             except Exception as e:  # report, keep serving
                 self.log_error("ask failed: %r", e)
                 self._json(500, {"error": "the question failed; see the server log"})
