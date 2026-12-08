@@ -2,7 +2,8 @@
 
 Off by default. The app owner turns it on by setting WEB_LOOKUP to
 "anthropic", "openai" or "gemini" and that provider's API key variable
-(ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY). Visitors never see or
+(ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY; for Anthropic a Console
+sign-in with `ant auth login` also works). Visitors never see or
 supply a key; they see a checkbox and a notice that their question goes to
 the provider.
 
@@ -90,9 +91,12 @@ class Lookup:
 
 
 def configured(cfg: Config) -> str | None:
-    """The provider name if the owner turned web lookup on and set its key."""
+    """The provider name if the owner turned web lookup on and set its key.
+    Anthropic's SDK also finds a Console sign-in (`ant auth login`) without
+    a key variable, so WEB_LOOKUP=anthropic alone is enough; if no credential
+    exists, each lookup reports an error and the answer uses Wikipedia only."""
     name = cfg.web_lookup.strip().lower()
-    if name in PROVIDERS and os.environ.get(PROVIDERS[name][0]):
+    if name == "anthropic" or (name in PROVIDERS and os.environ.get(PROVIDERS[name][0])):
         return name
     return None
 

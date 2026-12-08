@@ -233,7 +233,7 @@ Off by default; everything else runs locally. The owner of an instance can let v
 
 | `WEB_LOOKUP` | key variable | search | snippet text |
 |---|---|---|---|
-| `anthropic` | `ANTHROPIC_API_KEY` | Claude web search tool | quoted from the page (`cited_text`) |
+| `anthropic` | `ANTHROPIC_API_KEY`, or a Console sign-in (`ant auth login`) | Claude web search tool | quoted from the page (`cited_text`) |
 | `openai` | `OPENAI_API_KEY` | Responses API `web_search` | the provider's sentence citing the page |
 | `gemini` | `GEMINI_API_KEY` | Interactions API `google_search` | the provider's sentence citing the page |
 
@@ -243,7 +243,7 @@ export WEB_LOOKUP=anthropic ANTHROPIC_API_KEY=...
 python -m hiphop_rag serve
 ```
 
-The key is read only from the environment and never reaches the page. When a provider and its key are both set, the page shows a "web lookup" checkbox, unticked, with a note that the question is sent to the named provider. Each lookup is billed to the owner's account: `WEB_LOOKUP_HOURLY_LIMIT` (default 30) caps lookups per hour across all visitors, `WEB_MAX_SEARCHES` (default 3) caps searches per lookup, and `WEB_MODEL` overrides the provider's default model. Claude requests enable server-side fallbacks, so an overloaded model falls back instead of failing. If the provider fails or the limit is reached, the answer comes from Wikipedia alone and the page says why.
+The key is read only from the environment (or, for Anthropic, the SDK's stored sign-in) and never reaches the page. When a provider and its key are both set, the page shows a "web lookup" checkbox, unticked, with a note that the question is sent to the named provider. Each lookup is billed to the owner's account: `WEB_LOOKUP_HOURLY_LIMIT` (default 30) caps lookups per hour across all visitors, `WEB_MAX_SEARCHES` (default 3) caps searches per lookup, and `WEB_MODEL` overrides the provider's default model. Claude requests enable server-side fallbacks, so an overloaded model falls back instead of failing. If the provider fails or the limit is reached, the answer comes from Wikipedia alone and the page says why.
 
 Only cited snippets enter the pipeline, never the provider's answer as a whole, and each one passes two local checks before the local model sees it as a source:
 1. **Anchor:** the snippet names the question's subject (router entities and the top local article titles). Snippets from blocked domains are dropped here; Reddit is blocked, because its terms forbid scraping and redistribution without consent.

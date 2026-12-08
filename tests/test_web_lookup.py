@@ -14,12 +14,14 @@ def src(title):
 
 
 def test_configured_needs_provider_and_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert wl.configured(replace(CFG, web_lookup="")) is None
-    assert wl.configured(replace(CFG, web_lookup="anthropic")) is None      # no key
+    assert wl.configured(replace(CFG, web_lookup="openai")) is None         # no key
     assert wl.configured(replace(CFG, web_lookup="bogus")) is None
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    assert wl.configured(replace(CFG, web_lookup=" Anthropic ")) == "anthropic"
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    assert wl.configured(replace(CFG, web_lookup=" OpenAI ")) == "openai"
+    # the Anthropic SDK can use a Console sign-in instead of a key variable
+    assert wl.configured(replace(CFG, web_lookup="anthropic")) == "anthropic"
 
 
 def test_blocked_domains():
