@@ -119,7 +119,7 @@ python -m pytest -q
 
 The tests run offline, with a hashed bag-of-words embedder, fixture pages and fake providers. CI runs them on every push.
 
-Adversarial tests (prompt injection, off-topic, harmful and personal-data requests, false premises) run against the live server with [Promptfoo](https://www.promptfoo.dev), graded by the local model with telemetry and remote generation off: start the server, then run `security/run.ps1` or `security/run.sh` (they use the same `SERVE_PORT`). All 15 pass ([details](docs/evaluation.md#adversarial-tests)).
+Adversarial tests (prompt injection, off-topic, harmful and personal-data requests, false premises) run against the live server with [Promptfoo](https://www.promptfoo.dev), graded by the local model with telemetry and remote generation off: start the server, then run `security/run.ps1` or `security/run.sh` (they use the same `SERVE_PORT` and print each case with its answer at the end). All 15 pass ([details](docs/evaluation.md#adversarial-tests)).
 
 ## Layout
 
