@@ -137,7 +137,7 @@ Reranking (`RERANK=1`): a cross-encoder, bge-reranker-base as an int8 ONNX model
 
 ## Settings
 
-All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `ROUTER`, `CHAT_CTX`, `CHAT_THINK`, `CHAT_SEED`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`. Web lookup (off by default): `WEB_LOOKUP`, `WEB_MODEL`, `WEB_MAX_SEARCHES`, `WEB_MAX_SNIPPETS`, `WEB_LOOKUP_HOURLY_LIMIT`.
+All in `hiphop_rag/config.py`, overridable by environment variable: `EMBED_MODEL`, `CHAT_MODEL`, `CHUNK_WORDS`, `OVERLAP_WORDS`, `TOP_K`, `RETRIEVER`, `FUSION_DEPTH`, `FUSION`, `ALIASES`, `RERANK`, `RERANK_DEPTH`, `ROUTER`, `CHAT_CTX`, `CHAT_THINK`, `CHAT_SEED`, `NEIGHBORS`, `COLLECTION`, `FIRST_YEAR`, `LAST_YEAR`, `OLLAMA_URL`. Web lookup (off by default): `WEB_LOOKUP`, `WEB_MODEL`, `WEB_MAX_SEARCHES`, `WEB_MAX_SNIPPETS`, `WEB_LOOKUP_HOURLY_LIMIT`.
 
 If you change `EMBED_MODEL`, use a new `COLLECTION` or run `index --reset`. The index records which embedder built it and refuses queries from a different one, because vectors from different models aren't comparable.
 
@@ -222,10 +222,26 @@ The fixes: a follow-up never goes to the credits database alone (merged question
 |---|---|---|---|---|
 | qwen3.5:4b | 0.67 | 0.84 | 5 of 14 | 5.8 |
 | qwen3.5:9b | 0.65 | 0.86 | 3 of 14 | 7.5 |
+| qwen3.5:9b, neighbour expansion (default) | 0.72 | 0.86 | 4 of 14 | 7.5 |
 
-The first six sources hold 93% of the points, so most misses on a first answer are the model leaving points out, not retrieval. "More detail" adds about 0.2 for both models. Every point in a first answer was in a cited source; in "more detail" answers 94–96% were (the rest restated the earlier answer without a citation). The models tie on coverage; 9B gives up less often when the extra sources only imply an answer, and it is the default because the experience is better, not because a metric shows it.
+Without neighbour expansion (the first two rows), the first six sources hold 93% of the points, so most misses on a first answer are the model leaving points out, not retrieval. "More detail" adds about 0.2 for both models. Every point in a first answer was in a cited source; in "more detail" answers 94–96% were (the rest restated the earlier answer without a citation). The models tie on coverage; 9B gives up less often when the extra sources only imply an answer, and it is the default because the experience is better, not because a metric shows it.
 
-Both models still decline "What made Ja Rule lose popularity?" on the first answer: none of the top six sources says he lost popularity in those words. The sentence that does ("took a toll on Ja Rule's prominence") ranks 16th for that question. Asking the follow-up "What role did his feud with 50 Cent play?" retrieves it first.
+### Neighbour expansion
+
+Both models used to decline "What made Ja Rule lose popularity?". The model was right: none of the top six sources gave a cause. The top source was the last chunk of the article's "Feuds > 50 Cent" section (the 2018 flare-up); the sentence that answers the question ("took a toll on Ja Rule's prominence") is in the chunk just before it, which ranked 16th. Loosening the prompt ("answer from facts that bear on the question") changed nothing, because the fact wasn't in the context, so it was reverted.
+
+The fix is in retrieval. Chunks are ~300 words, so a hit can start just past the sentence that matters. `NEIGHBORS=3` (the default) merges each of the top three hits with the chunks before and after it in the same section, removes the repeated overlap, and drops later hits that the merge absorbed. The prompt is still six sources (2–3k tokens for most questions). Earlier answers sent back as history are trimmed to 2,000 characters, so even the worst case (three widened sources, five web snippets, two earlier answers) fits in the 8k context.
+
+| qwen3.5:9b | without | with neighbour expansion |
+|---|---|---|
+| synthesis: key points covered, first answer | 0.65 | 0.72 |
+| synthesis: key points present in the sources | 0.93 | 0.98 |
+| synthesis: covered with one "more detail" turn | 0.86 | 0.86 |
+| answers / hard / credits: correct | 0.93 / 0.89 / 0.90 | 0.93 / 0.89 / 0.90 |
+| unanswerable questions declined | 8 of 8 | 8 of 8 |
+| follow-ups: right article reached the model | 0.93 | 0.93 |
+
+No factual question changed from right to wrong or back. The automatic refusal rate went up by one question on two sets, but neither is a new decline: one answer that declined in both runs had happened to name the album in the baseline, and one wrong answer in both runs ("no Outkast album won Album of the Year") was reworded so the refusal check matched it. "More detail" finds nothing new a little more often (4 of 14 vs 3 of 14), because the first answer already saw more of each section. The Ja Rule question now covers all three of its points: the 50 Cent feud, Murder Inc. and the federal investigation.
 
 ## Optional web lookup
 

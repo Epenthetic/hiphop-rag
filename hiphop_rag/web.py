@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from . import web_lookup
-from .answer import build_messages, gather, generate, how_found, search_text
+from .answer import build_messages, gather, generate, how_found, search_text, source_ids
 from .config import Config
 from .retrieve import Retriever
 
@@ -73,7 +73,7 @@ def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, r
         answer = generate(cfg, build_messages(question, hits, history, more=more))
     return {"question": question, "route": route if cfg.router else None,
             "searched": retriever.rewrite(searched), "answer": answer, "sources": sources,
-            "source_ids": [h["id"] for h in hits if h["metadata"].get("kind") != "web"],
+            "source_ids": source_ids(hits),
             "web": web_result.to_json() if web_result else None}
 
 

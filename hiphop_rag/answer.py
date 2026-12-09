@@ -5,7 +5,10 @@ Conversation support is stateless: the caller passes the earlier turns
 - A follow-up question is searched together with the earlier questions, so
   "what about his feud with 50 Cent?" still finds the Ja Rule article.
 - "More detail" repeats a question, skips the sources already used and
-  takes the next ones in the ranking."""
+  takes the next ones in the ranking.
+- With NEIGHBORS set, the top hits are widened with their neighbouring
+  chunks (Retriever.widen), so a hit that starts just past the answer
+  still carries it."""
 import re
 
 import requests
@@ -31,6 +34,9 @@ WEB_RULE = """
 # Earlier turns used in a follow-up: enough to resolve "he" or "that album"
 # without letting an old topic dominate the search.
 HISTORY_TURNS = 2
+# Earlier answers are trimmed to this when sent back as context: with three
+# widened sources and web snippets the prompt must still fit in num_ctx 8192.
+HISTORY_ANSWER_CHARS = 2000
 
 
 def retrieve(cfg: Config, question: str, k: int | None = None,
@@ -62,8 +68,12 @@ def gather(cfg: Config, question: str, k: int | None = None,
     retriever = retriever or Retriever(cfg)
 
     def search(n: int) -> list[dict]:
-        hits = retriever.search(question, n + len(exclude))
-        return [h for h in hits if h["id"] not in exclude][:n]
+        # a few extra: widening can absorb later hits into earlier ones
+        hits = retriever.search(question, n + len(exclude) + 2 * cfg.neighbors)
+        hits = [h for h in hits if h["id"] not in exclude]
+        if cfg.neighbors:
+            hits = retriever.widen(hits, cfg.neighbors, exclude)
+        return hits[:n]
 
     if not cfg.router:
         return "rag", search(k)
@@ -78,6 +88,12 @@ def gather(cfg: Config, question: str, k: int | None = None,
     if r.route in ("sql", "both") and facts:
         return "both", facts + search(max(k - len(facts), 3))
     return "rag", search(k)
+
+
+def source_ids(hits: list[dict]) -> list[str]:
+    """Every chunk id behind these sources (a widened hit covers several),
+    for "more detail" to skip. Web sources are not chunks and are left out."""
+    return [i for h in hits if h["metadata"].get("kind") != "web" for i in h.get("ids", [h["id"]])]
 
 
 def build_messages(question: str, hits: list[dict], history: list[dict] | None = None,
@@ -102,7 +118,8 @@ def build_messages(question: str, hits: list[dict], history: list[dict] | None =
     messages = [{"role": "system", "content": system}]
     for t in (history or [])[-HISTORY_TURNS:]:
         messages.append({"role": "user", "content": f"Question: {t['question']}"})
-        messages.append({"role": "assistant", "content": re.sub(r"\s*\[\d+\]", "", t["answer"])})
+        messages.append({"role": "assistant",
+                         "content": re.sub(r"\s*\[\d+\]", "", t["answer"])[:HISTORY_ANSWER_CHARS]})
     messages.append({"role": "user", "content": "Sources:\n\n" + "\n\n".join(blocks) + f"\n\n{ask}"})
     return messages
 

@@ -9,6 +9,7 @@ import pytest
 
 from hiphop_rag import chunk, evaluate, ingest, store
 from hiphop_rag.answer import build_messages, retrieve
+from hiphop_rag.retrieve import Retriever
 from hiphop_rag.config import CFG
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -633,3 +634,29 @@ def test_check_points_coverage_and_support():
                      [["50 Cent"], ["indictment", "investigat"], ["Def Jam"]])
     assert r["covered"] == ["50 Cent", "investigat"] and r["coverage"] == 2 / 3
     assert r["supported_points"] == ["50 Cent"]      # "investigat" is not in the cited source
+
+
+def test_join_overlap_and_widen():
+    from hiphop_rag.retrieve import join_overlap
+
+    class FakeStore:
+        chunks = {f"A#{i}": {"text": t, "metadata": {"title": "A", "section": s}}
+                  for i, (t, s) in enumerate([("w0 a b c d e f", "S"), ("a b c d e f g1 h i j k l", "S"),
+                                              ("h i j k l m2", "S"), ("m2 n3", "Other")])}
+
+        def get(self, ids):
+            return {i: self.chunks[i] for i in ids if i in self.chunks}
+
+    assert join_overlap("x a b c d e", "a b c d e y") == "x a b c d e y"
+    assert join_overlap("x y", "z") == "x y\nz"                    # no overlap: keep both
+    r = object.__new__(Retriever)
+    r._store = FakeStore()
+    hit = lambda i: {"id": f"A#{i}", **FakeStore.chunks[f"A#{i}"]}
+    out = r.widen([hit(1), hit(2), hit(3)], n=1)
+    assert out[0]["ids"] == ["A#0", "A#1", "A#2"]                   # same-section neighbours only
+    assert out[0]["text"] == "w0 a b c d e f g1 h i j k l m2"
+    assert [h["id"] for h in out] == ["A#1", "A#3"]                 # A#2 absorbed, not repeated
+    out = r.widen([hit(1)], n=1, exclude={"A#0"})                    # "more detail" already showed A#0
+    assert out[0]["ids"] == ["A#1", "A#2"]
+    from hiphop_rag.answer import source_ids
+    assert source_ids(out) == ["A#1", "A#2"]

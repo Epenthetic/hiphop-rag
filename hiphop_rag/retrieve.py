@@ -4,9 +4,11 @@ Modes:
   vector  embeddings in Chroma (cosine)
   bm25    keyword search (bm25.py)
   hybrid  both, fused with Reciprocal Rank Fusion
-Then, optionally: alias expansion before (aliases.py) and cross-encoder
-reranking after (rerank.py).
+Then, optionally: alias expansion before (aliases.py), cross-encoder
+reranking after (rerank.py), and neighbour expansion (widen).
 """
+import re
+
 from . import bm25
 from .config import RETRIEVERS as MODES, Config
 from .embed import get_embedder
@@ -72,7 +74,47 @@ class Retriever:
             return bm25.rrf_articles([vec, kw], k)
         return bm25.rrf([vec, kw], k)
 
+    def widen(self, hits: list[dict], n: int, exclude: set[str] | frozenset = frozenset()) -> list[dict]:
+        """Neighbour expansion: merge each of the top n hits with the chunks
+        just before and after it in the same section. A chunk is ~300 words,
+        so a hit can start just past the sentence that answers the question
+        (Ja Rule#28 is retrieved, the "took a toll" sentence is in #27).
+        A merged hit lists its chunk ids in "ids"; later hits it absorbed
+        are dropped, so no text appears twice."""
+        out, taken = [], set()
+        for rank, h in enumerate(hits):
+            if h["id"] in taken:
+                continue
+            m = re.fullmatch(r"(.+)#(\d+)", h["id"])
+            if rank >= n or not m:
+                out.append(h)
+                taken.add(h["id"])
+                continue
+            title, i = m.group(1), int(m.group(2))
+            before, after = f"{title}#{i - 1}", f"{title}#{i + 1}"
+            near = self.store.get([before, after])
+            section = h["metadata"]["section"]
+            ids, text = [h["id"]], h["text"]
+            earlier = {x["id"] for x in out} | taken | set(exclude)
+            if before in near and before not in earlier and near[before]["metadata"]["section"] == section:
+                text, ids = join_overlap(near[before]["text"], text), [before] + ids
+            if after in near and after not in earlier and near[after]["metadata"]["section"] == section:
+                text, ids = join_overlap(text, near[after]["text"]), ids + [after]
+            out.append({**h, "text": text, "ids": ids} if len(ids) > 1 else h)
+            taken.update(ids)
+        return out
+
     def titles(self) -> set[str]:
         if self.mode == "bm25":
             return {c["metadata"]["title"] for c in self.keyword.chunks}
         return self.store.titles()
+
+
+def join_overlap(a: str, b: str, max_overlap: int = 120) -> str:
+    """Join two consecutive chunks, dropping the words b repeats from the end
+    of a (chunking carries ~50 words of overlap forward)."""
+    aw, bw = a.split(), b.split()
+    for k in range(min(len(aw), len(bw), max_overlap), 4, -1):
+        if aw[-k:] == bw[:k]:
+            return " ".join(aw + bw[k:])
+    return a + "\n" + b

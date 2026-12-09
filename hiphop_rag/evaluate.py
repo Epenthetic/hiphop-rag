@@ -195,7 +195,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
     settings are the same as `ask`; only the chat model varies between runs
     (CHAT_MODEL)."""
     from .aliases import norm
-    from .answer import build_messages, gather, generate, unload
+    from .answer import build_messages, gather, generate, source_ids, unload
     questions = load_questions(questions_path)
     retriever = Retriever(cfg)
     router = None
@@ -221,7 +221,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
                     # One "more detail" turn, as the web UI does it; score both answers together
                     hist = [{"question": q["question"], "answer": text}]
                     _, extra = gather(cfg, q["question"], cfg.top_k, retriever, router,
-                                      exclude={s["id"] for s in sources})
+                                      exclude=set(source_ids(sources)))
                     more_text = generate(cfg, build_messages(q["question"], extra, hist, more=True))
                     m = check_points(more_text, extra, q["points"])
                     both = {a for a in r["covered"]} | set(m["covered"])
@@ -343,7 +343,7 @@ def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
     A hit: a source from an expected article (and every answer string, if
     given, appears in the sources)."""
     from .aliases import norm
-    from .answer import gather, search_text
+    from .answer import gather, search_text, source_ids
     questions = load_questions(questions_path)
     retriever = Retriever(cfg)
     router = None
@@ -366,7 +366,7 @@ def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
         searched = search_text(q["question"], history)
         _, first = gather(cfg, searched, cfg.top_k, retriever, router, followup=True)
         _, more = gather(cfg, searched, cfg.top_k, retriever, router,
-                         exclude={s["id"] for s in first}, followup=True)
+                         exclude=set(source_ids(first)), followup=True)
         row = {"alone": hit(alone, q), "with_history": hit(first, q), "plus_more": hit(first + more, q)}
         for k, v in row.items():
             counts[k] += v

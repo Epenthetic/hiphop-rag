@@ -50,6 +50,8 @@ class Config:
 
     # Retrieval
     top_k: int = int(_env("TOP_K", "6"))
+    # Merge each of the top N hits with its neighbouring chunks in the same section (Retriever.widen)
+    neighbors: int = int(_env("NEIGHBORS", "3"))
     # vector, bm25 or hybrid (see retrieve.py)
     retriever: str = _env("RETRIEVER", "vector")
     # In hybrid mode, how many results from each method go into the fusion
@@ -116,6 +118,7 @@ class Config:
             "rerank_depth": self.rerank_depth,
             "rerank_model": f"{self.rerank_repo}/{self.rerank_file}" if self.rerank else None,
             "top_k": self.top_k,
+            "neighbors": self.neighbors,
             "chat_model": self.chat_model,
             "chat_ctx": self.chat_ctx,
             "chat_think": self.chat_think,

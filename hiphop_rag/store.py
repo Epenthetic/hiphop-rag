@@ -49,6 +49,11 @@ class Store:
                 for i, d, m, dist in zip(res["ids"][0], res["documents"][0],
                                          res["metadatas"][0], res["distances"][0])]
 
+    def get(self, ids: list[str]) -> dict[str, dict]:
+        """Chunks by id ({id: {"text", "metadata"}}); missing ids are left out."""
+        res = self.col.get(ids=ids, include=["documents", "metadatas"])
+        return {i: {"text": d, "metadata": m} for i, d, m in zip(res["ids"], res["documents"], res["metadatas"])}
+
     def titles(self) -> set[str]:
         return {m["title"] for m in self.col.get(include=["metadatas"])["metadatas"]}
 
