@@ -525,9 +525,19 @@ def test_check_answer_scores_correctness_citations_and_refusal():
 def test_check_answer_declining_is_not_correct():
     from hiphop_rag.evaluate import check_answer
     src = [{"metadata": {"title": "Madvillainy", "section": "Credits"}, "text": "Madlib: beats"}]
-    r = check_answer("Madlib is credited with beats [1], but the sources do not say who produced most of it.",
+    r = check_answer("Madlib is credited with beats [1]. The sources do not say who produced most of it.",
                      src, ["Madlib"], "all")
-    assert r["refused"] and not r["correct"]
+    assert r["hedged"] and not r["refused"] and not r["correct"]
+    # a wrong answer with a refusal phrase further down is not a decline
+    r = check_answer("Based on the sources, no Outkast album won.\n\n* Idlewild: there is no mention "
+                     "of an award [1].", src, ["Speakerboxxx/The Love Below"], "all")
+    assert not r["refused"] and r["hedged"] and not r["correct"]
+    assert check_answer("Based on the provided sources, there is no mention of Dave Cooley.",
+                        src, [], "all")["refused"]
+    assert check_answer("\"Ether\" is a diss track [1].\n\nTherefore, I cannot answer which album "
+                        "includes it.", src, [], "all")["refused"]
+    assert not check_answer("Dr. Dre produced it. The sources do not say when [1].",
+                            src, ["Dr. Dre"], "all")["refused"]
 
 
 def test_web_ui_serves_page_and_answers_retrieve_only(cfg):

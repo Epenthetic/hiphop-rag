@@ -178,7 +178,8 @@ These questions were written after the database was built, so they show the gap 
 
 `eval --answers [--model M]` runs the full pipeline (router, retrieval, generation) and scores each answer against gold strings, without an LLM judge:
 
-- **correct**: every gold string appears in the answer, and the answer doesn't decline. Strings are compared after lowercasing and accent folding.
+- **correct**: every gold string appears in the answer, and the answer doesn't hedge with "the sources don't say …" anywhere. Strings are compared after lowercasing and accent folding.
+- **declined**: the answer opens with a refusal phrase, or its last paragraph does. A refusal phrase elsewhere (a wrong answer whose bullet adds "there is no mention of X") counts as a hedge, not a decline.
 - **supported**: every gold string the answer states is in a source it cites.
 - **abstain**: on questions the corpus can't answer, the model says so.
 - **invalid citation**: a citation number past the end of the source list.

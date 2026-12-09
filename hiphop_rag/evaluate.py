@@ -158,6 +158,26 @@ REFUSAL = re.compile(
     r"|\bcannot (be )?(determined?|answer|find|say)\b|\bcan['’]?t (determine|answer|find|say)\b",
     re.I)
 CITE = re.compile(r"\[(\d+)\]")
+# End of the first sentence: . ! ? or a line break, but not after a short
+# abbreviation ("Dr. Dre", "Jr.", "vs.").
+SENTENCE_END = re.compile(r"(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bSt)(?<!\bJr)(?<!\bSr)(?<!\bvs)[.!?](?=\s|$)|\n")
+
+
+def first_sentence(text: str) -> str:
+    m = SENTENCE_END.search(text.strip())
+    return text.strip()[:m.start()] if m else text.strip()
+
+
+def declines(text: str) -> bool:
+    """The answer opens with "the sources don't say", or ends on a paragraph
+    that does ("Therefore, I cannot answer ..."). A refusal phrase elsewhere,
+    such as a wrong answer whose bullet adds "there is no mention of X", is a
+    hedge, not a decline."""
+    paras = [p.strip() for p in text.strip().split("\n\n") if p.strip()]
+    if not paras:
+        return False
+    ends = [paras[0]] + ([paras[-1]] if len(paras) > 1 and not re.match(r"[*\-\d]", paras[-1]) else [])
+    return any(REFUSAL.search(first_sentence(p)) for p in ends)
 
 
 def check_answer(text: str, sources: list[dict], answers: list[str], match: str) -> dict:
@@ -171,10 +191,12 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     from .aliases import norm
     padded = " " + norm(text) + " "
     found = [a for a in answers if f" {norm(a)} " in padded]
-    refused = bool(REFUSAL.search(text))
-    # An answer that names the gold string while declining ("the sources say
-    # Madlib produced beats but not who produced most") is not counted correct.
-    correct = not refused and (bool(found) if match == "any"
+    refused = declines(text)
+    hedged = bool(REFUSAL.search(text))
+    # An answer that names the gold string while declining part of the question
+    # ("the sources say Madlib produced beats but not who produced most") is
+    # not counted correct.
+    correct = not hedged and (bool(found) if match == "any"
                                else bool(answers) and len(found) == len(answers))
     cites = sorted({int(n) for n in CITE.findall(text)})
     invalid = [n for n in cites if not 1 <= n <= len(sources)]
@@ -182,7 +204,7 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
                                      for n in cites if 1 <= n <= len(sources))) + " "
     supported = bool(found) and all(f" {norm(a)} " in cited_text for a in found)
     return {"found": found, "correct": correct, "cites": cites, "invalid": invalid,
-            "supported": supported, "refused": refused}
+            "supported": supported, "refused": refused, "hedged": hedged}
 
 
 def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool = False) -> dict:
@@ -328,7 +350,7 @@ def check_points(text: str, sources: list[dict], points: list[list[str]]) -> dic
             if norm(hit) in cited:
                 supported.append(hit)
     return {"covered": covered, "supported_points": supported, "coverage": len(covered) / len(points),
-            "cites": cites, "invalid": invalid, "refused": bool(REFUSAL.search(text))}
+            "cites": cites, "invalid": invalid, "refused": declines(text)}
 
 
 def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
