@@ -31,7 +31,7 @@ question ──router──> database rows and/or nearest chunks ──> numbere
 - **chunk**: splits on section headings, then into ~300-word chunks with 50 words of overlap. Each chunk is embedded as "Title > Section" plus its text.
 - **router**: credit questions (produced, wrote, played…) about a known release or person go to the database. "How/why" adds retrieval, and everything else uses retrieval only.
 - **neighbour expansion**: each of the top three hits is joined with the chunks before and after it in its section, so an answer that straddles a chunk boundary isn't lost.
-- **answer**: `qwen3.5:9b` answers only from the numbered sources, cites them, and says so when they don't contain the answer.
+- **answer**: `qwen3.5:9b` answers only from the numbered sources, cites them, and says so when they don't contain the answer. An answer that cites no source and doesn't decline is withheld, which blocks prompt injections that make the model answer from its own knowledge.
 
 ## Setup
 
@@ -110,7 +110,7 @@ python -m pytest -q
 
 The tests run offline, with a hashed bag-of-words embedder, fixture pages and fake providers. CI runs them on every push.
 
-Adversarial tests (prompt injection, off-topic, harmful and personal-data requests, false premises) run against the live server with [Promptfoo](https://www.promptfoo.dev), graded by the local model with telemetry and remote generation off: start `serve`, then `security/run.ps1` or `security/run.sh`. Results are in [docs/evaluation.md](docs/evaluation.md#adversarial-tests).
+Adversarial tests (prompt injection, off-topic, harmful and personal-data requests, false premises) run against the live server with [Promptfoo](https://www.promptfoo.dev), graded by the local model with telemetry and remote generation off: start `serve`, then `security/run.ps1` or `security/run.sh`. 14 of 15 pass; the one failure is a known answer miss ([details](docs/evaluation.md#adversarial-tests)).
 
 ## Layout
 

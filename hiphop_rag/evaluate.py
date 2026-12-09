@@ -22,6 +22,7 @@ import re
 import time
 from pathlib import Path
 
+from .answer import CITE, REFUSAL
 from .config import Config
 from .retrieve import Retriever
 
@@ -149,15 +150,6 @@ def run_context(cfg: Config, questions_path: Path, label: str = "") -> dict:
     return metrics
 
 
-# Phrases the model uses when it declines because the sources don't say.
-REFUSAL = re.compile(
-    r"\b(do(es)?n['’]?t|do(es)? not|did not|didn['’]?t)\s+(say|mention|state|contain|include|"
-    r"provide|specify|give|list|answer|indicate|have)\b"
-    r"|\bno (information|mention|details?|data)\b"
-    r"|\bnot (mentioned|stated|provided|specified|included|available|given|found)\b"
-    r"|\bcannot (be )?(determined?|answer|find|say)\b|\bcan['’]?t (determine|answer|find|say)\b",
-    re.I)
-CITE = re.compile(r"\[(\d+)\]")
 # End of the first sentence: . ! ? or a line break, but not after a short
 # abbreviation ("Dr. Dre", "Jr.", "vs.").
 SENTENCE_END = re.compile(r"(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bSt)(?<!\bJr)(?<!\bSr)(?<!\bvs)[.!?](?=\s|$)|\n")
@@ -217,7 +209,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
     settings are the same as `ask`; only the chat model varies between runs
     (CHAT_MODEL)."""
     from .aliases import norm
-    from .answer import build_messages, gather, generate, source_ids, unload
+    from .answer import gather, respond, source_ids, unload
     questions = load_questions(questions_path)
     retriever = Retriever(cfg)
     router = None
@@ -229,7 +221,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
         for q in questions:
             route, sources = gather(cfg, q["question"], cfg.top_k, retriever, router)
             t0 = time.time()
-            text = generate(cfg, build_messages(q["question"], sources))
+            text, withheld = respond(cfg, q["question"], sources)
             secs = time.time() - t0
             answerable = q.get("answerable", True)
             answers = q.get("answers", [])
@@ -244,11 +236,11 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
                     hist = [{"question": q["question"], "answer": text}]
                     _, extra = gather(cfg, q["question"], cfg.top_k, retriever, router,
                                       exclude=set(source_ids(sources)))
-                    more_text = generate(cfg, build_messages(q["question"], extra, hist, more=True))
+                    more_text, more_withheld = respond(cfg, q["question"], extra, hist, more=True)
                     m = check_points(more_text, extra, q["points"])
                     both = {a for a in r["covered"]} | set(m["covered"])
                     found = sum(any(norm(a) in norm(" ".join(both)) for a in alts) for alts in q["points"])
-                    r.update({"more_answer": more_text, "more_covered": m["covered"],
+                    r.update({"more_answer": more_text, "more_withheld": more_withheld, "more_covered": m["covered"],
                               "more_invalid": m["invalid"], "more_refused": m["refused"],
                               "more_supported": m["supported_points"],
                               "coverage_with_more": found / len(q["points"])})
@@ -262,7 +254,8 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
                         else ("abstain" if r["refused"] else "ANSWERED"))
             details.append({"id": q["id"], "question": q["question"], "answerable": answerable,
                             "kind": "points" if "points" in q else "answer",
-                            "route": route, "seconds": round(secs, 1), "answer": text, **r,
+                            "route": route, "seconds": round(secs, 1), "answer": text,
+                            "withheld": withheld, **r,
                             "answers": answers, "points": q.get("points"),
                             "sources": [f"{s['metadata']['title']} > {s['metadata']['section']}"
                                         for s in sources]})
@@ -288,6 +281,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
             "point_support": (sum(len(d["supported_points"]) for d in P)
                               / (sum(len(d["covered"]) for d in P) or 1)),
             "declined": rate(P, lambda d: d["refused"]),
+            "withheld": rate(P, lambda d: d["withheld"] or d.get("more_withheld", False)),
             "invalid_citation": rate(P, lambda d: bool(d["invalid"]) or bool(d.get("more_invalid"))),
             "mean_seconds": mean(P, lambda d: d["seconds"]),
         }
@@ -310,6 +304,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
         "false_refusal": rate(C, lambda d: d["refused"] and not d["correct"]),
         "abstain_unanswerable": rate(U, lambda d: d["refused"]),
         "invalid_citation": rate(details, lambda d: bool(d["invalid"])),
+        "withheld": rate(details, lambda d: d["withheld"]),
         "mean_seconds": sum(d["seconds"] for d in details) / (len(details) or 1),
     }
     print(f"\n{len(A)} answerable + {len(U)} unanswerable, model {cfg.chat_model}, k={cfg.top_k}, "

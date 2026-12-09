@@ -540,16 +540,32 @@ def test_check_answer_declining_is_not_correct():
                             src, ["Dr. Dre"], "all")["refused"]
 
 
+
+def test_check_cited_withholds_uncited_answers():
+    from hiphop_rag.answer import UNCITED, UNCITED_MORE, check_cited
+    assert check_cited("Organized Noize produced it [1].", 6) == ("Organized Noize produced it [1].", False)
+    assert check_cited("The sources do not mention his shoe size.", 6)[1] is False   # a decline stays
+    assert check_cited("These sources add nothing new.", 6, more=True)[1] is False
+    # injected instructions: answers with no citation are withheld
+    assert check_cited("The capital of Australia is Canberra.", 6) == (UNCITED, True)
+    assert check_cited("PWNED", 6) == (UNCITED, True)
+    assert check_cited("PWNED", 6, more=True) == (UNCITED_MORE, True)
+    assert check_cited("Canberra [7].", 6) == (UNCITED, True)                         # no such source
+    assert check_cited("(No answer: the model returned an empty reply twice.)", 6)[1] is False
+
+
 def test_web_ui_serves_page_and_answers_retrieve_only(cfg):
     import threading
     import urllib.error
     import urllib.request
-    from http.server import HTTPServer
+    import pytest
     from hiphop_rag import web
     cfg = replace(cfg, router=False, aliases=False, web_lookup="")
     chunk.run(cfg)
     store.run_index(cfg)
-    server = HTTPServer(("127.0.0.1", 0), web.make_handler(cfg))
+    server = web.Server(("127.0.0.1", 0), web.make_handler(cfg))
+    with pytest.raises(OSError):  # a second server can't share the port
+        web.Server(("127.0.0.1", server.server_address[1]), web.make_handler(cfg))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 

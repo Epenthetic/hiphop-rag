@@ -6,7 +6,7 @@ GET  /api/config  {"web": null | {"provider": label}}: whether the owner
 POST /api/ask     {"question": "...", "retrieve_only": false,
                    "history": [{"question", "answer", "source_ids"}], "more": false,
                    "web": false}
-                  -> {"question", "route", "searched", "answer", "sources",
+                  -> {"question", "route", "searched", "answer", "withheld", "sources",
                       "source_ids", "web": null | {"provider", "kept", "discarded", "error"}}
 
 The server keeps no conversation state: the page sends the earlier turns
@@ -16,11 +16,13 @@ It binds to 127.0.0.1 by default and serves one request at a time: the
 retriever and router are loaded once and reused, and Ollama runs one
 generation at a time anyway."""
 import json
+import os
+import socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from . import web_lookup
-from .answer import build_messages, gather, generate, how_found, search_text, source_ids
+from .answer import gather, how_found, respond, search_text, source_ids
 from .config import Config
 from .retrieve import Retriever
 
@@ -68,11 +70,12 @@ def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, r
                 "url": h["metadata"]["url"], "how": how_found(h), "text": h["text"],
                 "web": h["metadata"].get("kind") == "web"}
                for n, h in enumerate(hits, 1)]
-    answer = None
+    answer, withheld = None, False
     if hits and not retrieve_only:
-        answer = generate(cfg, build_messages(question, hits, history, more=more))
+        answer, withheld = respond(cfg, question, hits, history, more=more)
     return {"question": question, "route": route if cfg.router else None,
-            "searched": retriever.rewrite(searched), "answer": answer, "sources": sources,
+            "searched": retriever.rewrite(searched), "answer": answer, "withheld": withheld,
+            "sources": sources,
             "source_ids": source_ids(hits),
             "web": web_result.to_json() if web_result else None}
 
@@ -187,11 +190,27 @@ def make_handler(cfg: Config):
     return Handler
 
 
+class Server(HTTPServer):
+    """HTTPServer that owns its port exclusively.
+
+    HTTPServer sets SO_REUSEADDR. On Windows that lets a second process bind
+    the same address and port while the first still listens, and requests may
+    reach either one. Here it is off on Windows, and SO_EXCLUSIVEADDRUSE also
+    stops another program from binding the port. Elsewhere SO_REUSEADDR only
+    allows a quick restart past TIME_WAIT, so it stays on."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8000) -> None:
     if host not in LOOPBACK:
         print(f"Warning: binding {host} makes the UI reachable from other machines, "
               "with no authentication.")
-    server = HTTPServer((host, port), make_handler(cfg))
+    server = Server((host, port), make_handler(cfg))
     print(f"Serving on http://{host}:{port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()

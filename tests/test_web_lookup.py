@@ -120,7 +120,8 @@ def test_ask_appends_kept_web_sources(monkeypatch):
             return q
     prompts = []
     monkeypatch.setattr(web, "gather", lambda *a, **k: ("rag", [hit]))
-    monkeypatch.setattr(web, "generate", lambda cfg, msgs: prompts.append(msgs) or "answer [2]")
+    from hiphop_rag import answer as ans
+    monkeypatch.setattr(ans, "generate", lambda cfg, msgs: prompts.append(msgs) or "answer [2]")
     monkeypatch.setattr(wl, "configured", lambda cfg: "anthropic")
     monkeypatch.setattr(wl, "search", lambda *a: [snip("https://x.example/a", "Ja Rule's feud with 50 Cent.")])
     monkeypatch.setattr(wl.filter_snippets, "__defaults__", (True, True, lambda *a: {1: (True, "feud")}))
@@ -130,6 +131,7 @@ def test_ask_appends_kept_web_sources(monkeypatch):
     assert [s["web"] for s in out["sources"]] == [False, True]
     assert out["source_ids"] == ["w1"]                       # web ids never go back as history
     assert out["web"]["kept"][0]["reason"] == "feud"
+    assert out["answer"] == "answer [2]" and not out["withheld"]  # [2] is the web source
     assert "Web:" in prompts[0][-1]["content"] and "Prefer the other sources" in prompts[0][0]["content"]
     out = web.ask(CFG, "again", False, FakeRetriever(), None, web=True, limiter=limiter)
     assert "limit" in out["web"]["error"] and len(out["sources"]) == 1

@@ -125,6 +125,10 @@ function render(data, more, retrieveOnly) {
   if (bits.length) sec.append(el("div", bits.join(" · "), { class: "meta" }));
   if (data.web) sec.append(webBlock(data.web));
   if (data.answer) sec.append(answerBlock(data.answer, data.sources.length, turnNo));
+  if (data.withheld) {
+    sec.append(el("div", "The model's answer cited none of the sources, so it was withheld.",
+                  { class: "meta" }));
+  }
   sec.append(sourcesBlock(data.sources, turnNo, retrieveOnly));
   $("thread").append(sec);
   if (data.answer) {
