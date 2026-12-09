@@ -686,3 +686,28 @@ def test_join_overlap_and_widen():
     assert out[0]["ids"] == ["A#1", "A#2"]
     from hiphop_rag.answer import source_ids
     assert source_ids(out) == ["A#1", "A#2"]
+
+
+def test_parse_port_rules():
+    import pytest
+    from hiphop_rag.web import DEFAULT_PORT, PortError, parse_port
+    assert parse_port(None) == parse_port("") == parse_port("  ") == DEFAULT_PORT  # not given: default
+    assert parse_port("8080") == 8080 and parse_port(1024) == 1024 and parse_port("65535") == 65535
+    for bad, reason in [("abc", "not a whole number"), ("80.5", "not a whole number"),
+                        ("0", "outside the valid range"), ("-1", "outside the valid range"),
+                        ("65536", "outside the valid range"), ("80", "reserved system port"),
+                        ("1023", "reserved system port")]:
+        with pytest.raises(PortError, match=reason):  # given but unusable: error, no fallback
+            parse_port(bad)
+
+
+def test_bind_reports_port_in_use():
+    import pytest
+    from http.server import BaseHTTPRequestHandler
+    from hiphop_rag.web import PortError, bind
+    first = bind("127.0.0.1", 0, BaseHTTPRequestHandler)
+    try:
+        with pytest.raises(PortError, match="already in use"):
+            bind("127.0.0.1", first.server_address[1], BaseHTTPRequestHandler)
+    finally:
+        first.server_close()

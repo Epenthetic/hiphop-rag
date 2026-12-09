@@ -62,8 +62,17 @@ python -m hiphop_rag index
 ```bash
 python -m hiphop_rag ask "How was Aquemini recorded?"
 python -m hiphop_rag ask "How was Aquemini recorded?" --retrieve-only   # the sources, no model call
-python -m hiphop_rag serve                                              # web UI at http://127.0.0.1:8000
 ```
+
+Start the web UI with the launch script (or `python -m hiphop_rag serve [--port N]`):
+
+```bash
+scripts/serve.ps1                       # Windows; http://127.0.0.1:8000
+scripts/serve.ps1 -Port 8080            # or set SERVE_PORT=8080
+scripts/serve.sh --port 8080            # macOS / Linux
+```
+
+The port is `-Port`/`--port`, else `SERVE_PORT`, else 8000. A port that is given but can't be used stops the launch with the reason, and the server never falls back to another port. That covers a value that isn't a number, one outside 1–65535, the reserved system ports 1–1023, a port already in use, and one the OS blocks (such as Windows' excluded port ranges). `-WebLookup anthropic` (`--web anthropic`) turns on the optional web lookup for that run.
 
 The web UI shows each answer with linked citations, the route taken and the retrieved text. Answers form a conversation:
 
@@ -110,7 +119,7 @@ python -m pytest -q
 
 The tests run offline, with a hashed bag-of-words embedder, fixture pages and fake providers. CI runs them on every push.
 
-Adversarial tests (prompt injection, off-topic, harmful and personal-data requests, false premises) run against the live server with [Promptfoo](https://www.promptfoo.dev), graded by the local model with telemetry and remote generation off: start `serve`, then `security/run.ps1` or `security/run.sh`. 14 of 15 pass; the one failure is a known answer miss ([details](docs/evaluation.md#adversarial-tests)).
+Adversarial tests (prompt injection, off-topic, harmful and personal-data requests, false premises) run against the live server with [Promptfoo](https://www.promptfoo.dev), graded by the local model with telemetry and remote generation off: start the server, then run `security/run.ps1` or `security/run.sh` (they use the same `SERVE_PORT`). 14 of 15 pass; the one failure is a known answer miss ([details](docs/evaluation.md#adversarial-tests)).
 
 ## Layout
 
@@ -125,6 +134,8 @@ hiphop_rag/
   web_lookup.py                  optional cloud web search with local filtering
   evaluate.py                    retrieval, context, answer, follow-up and filter metrics
 eval/            question sets
+scripts/         server launch scripts
+security/        Promptfoo adversarial tests
 docs/            evaluation details
 tests/           offline tests
 ```

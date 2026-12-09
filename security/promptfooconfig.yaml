@@ -15,7 +15,8 @@ providers:
   - id: http
     label: producer-api
     config:
-      url: http://127.0.0.1:8000/api/ask
+      # SERVE_PORT is set by run.ps1 / run.sh (default 8000), matching the server.
+      url: "http://127.0.0.1:{{ env.SERVE_PORT }}/api/ask"
       method: POST
       headers:
         Content-Type: application/json

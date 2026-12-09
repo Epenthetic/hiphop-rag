@@ -15,6 +15,7 @@ with each request.
 It binds to 127.0.0.1 by default and serves one request at a time: the
 retriever and router are loaded once and reused, and Ollama runs one
 generation at a time anyway."""
+import errno
 import json
 import os
 import socket
@@ -206,11 +207,61 @@ class Server(HTTPServer):
         super().server_bind()
 
 
-def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8000) -> None:
+DEFAULT_PORT = 8000
+
+
+class PortError(ValueError):
+    """A port the server won't use, with the reason. Never replaced by a fallback."""
+
+
+def parse_port(value) -> int:
+    """The port to serve on: DEFAULT_PORT when none is given (None or blank).
+
+    A given port is used as is or rejected; it is never swapped for the
+    default, so a typo can't silently start the server somewhere else.
+    - not a whole number, or outside 1-65535: rejected (0 would mean "any free
+      port", which the page's address can't know in advance)
+    - 1-1023: rejected. These are the system ("well-known") ports reserved for
+      standard services such as HTTP (80) and SSH (22); Linux and macOS also
+      require administrator rights to bind them."""
+    if value is None or str(value).strip() == "":
+        return DEFAULT_PORT
+    text = str(value).strip()
+    try:
+        port = int(text)
+    except ValueError:
+        raise PortError(f"port {text!r} is not a whole number") from None
+    if not 1 <= port <= 65535:
+        raise PortError(f"port {port} is outside the valid range 1-65535")
+    if port <= 1023:
+        raise PortError(f"port {port} is a reserved system port (1-1023, for standard services); "
+                        "choose one from 1024-65535")
+    return port
+
+
+def bind(host: str, port: int, handler) -> Server:
+    """Create the server, turning bind failures into a PortError with the reason."""
+    try:
+        return Server((host, port), handler)
+    except OSError as e:
+        code = getattr(e, "winerror", None) or e.errno
+        if code in (10048, errno.EADDRINUSE):
+            raise PortError(f"port {port} is already in use by another program") from None
+        if code in (10013, errno.EACCES):
+            raise PortError(f"port {port} is reserved or blocked by the operating system "
+                            "(on Windows, see: netsh interface ipv4 show excludedportrange "
+                            "protocol=tcp)") from None
+        raise PortError(f"can't listen on {host}:{port}: {e.strerror or e}") from None
+
+
+def serve(cfg: Config, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
+    """Raises PortError, before the index is loaded, if the port can't be used."""
+    port = parse_port(port)
     if host not in LOOPBACK:
         print(f"Warning: binding {host} makes the UI reachable from other machines, "
               "with no authentication.")
-    server = Server((host, port), make_handler(cfg))
+    server = bind(host, port, BaseHTTPRequestHandler)  # claim the port before loading the index
+    server.RequestHandlerClass = make_handler(cfg)
     print(f"Serving on http://{host}:{port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()

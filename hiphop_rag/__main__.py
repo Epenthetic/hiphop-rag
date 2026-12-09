@@ -34,7 +34,7 @@ def main() -> None:
     s.add_argument("--retriever", choices=RETRIEVERS, help=f"default {CFG.retriever}")
 
     s = sub.add_parser("serve", help="local web UI")
-    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--port", help="1024-65535; default: the SERVE_PORT environment variable, else 8000")
     s.add_argument("--host", default="127.0.0.1",
                    help="interface to bind; the default keeps it on this machine")
 
@@ -76,8 +76,14 @@ def main() -> None:
         from . import answer
         answer.run(cfg, args.question, args.k, args.retrieve_only)
     elif args.cmd == "serve":
+        import os
+        import sys
         from . import web
-        web.serve(cfg, args.host, args.port)
+        given = args.port if args.port is not None else os.environ.get("SERVE_PORT")
+        try:
+            web.serve(cfg, args.host, web.parse_port(given))
+        except web.PortError as e:
+            sys.exit(f"Error: {e}. The server was not started.")
     elif args.cmd == "eval":
         from . import evaluate
         if args.web_filter:
