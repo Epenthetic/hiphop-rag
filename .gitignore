@@ -20,3 +20,6 @@ decisions.md
 .env.*
 *.pem
 *.key
+
+# Promptfoo run output
+security/results/
