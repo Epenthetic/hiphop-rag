@@ -313,3 +313,5 @@ tests/          offline tests
 ## Data and license
 
 Article text comes from English Wikipedia and is licensed CC BY-SA 4.0. The downloaded corpus and index are git-ignored and not redistributed; answers cite and link the source articles.
+
+The code is MIT-licensed (see `LICENSE`). The license does not cover Wikipedia content.
