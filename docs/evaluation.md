@@ -1,0 +1,138 @@
+# Evaluation
+
+Every change to retrieval or generation was measured on hand-written question sets before it became a default. The sets are small (14–43 questions each), so a difference of one question is reported as such, not as an improvement. Results are saved per run to `eval/results/` with the settings used (git-ignored).
+
+## Question sets
+
+| File | Questions | Measures |
+|---|---|---|
+| `eval/questions.jsonl` | 43 | retrieval: is the right article in the top k? |
+| `eval/questions.gaps.jsonl` | | facts the corpus doesn't hold (coverage, scored separately) |
+| `eval/credits.jsonl` | 20 | credit questions (who produced, played, mixed) |
+| `eval/answers.jsonl` | 30 + 8 unanswerable | short answers; abstention |
+| `eval/answers_hard.jsonl` | 19 | exact figures, dates, album order, two-step lookups |
+| `eval/synthesis.jsonl` | 14 | "why/how" questions with 3–4 key points each |
+| `eval/followups.jsonl` | 14 | follow-ups that depend on the previous question |
+| `eval/web_filter.jsonl` | 12 (44 snippets) | the web lookup's local filter |
+
+Retrieval questions list `expected` article titles: every article whose text contains the answer (audited 2026-12-07). Unknown titles trigger a warning, so a typo doesn't look like a miss. The sets deliberately include aliases (Puff Daddy / Diddy, Jay Dee / J Dilla, Mos Def / Yasiin Bey), titles that are ordinary phrases ("The Blueprint"), questions spanning two articles, and answers found only in Personnel sections.
+
+```bash
+python -m hiphop_rag eval --label NAME                                   # retrieval
+python -m hiphop_rag eval --context --questions eval/credits.jsonl       # answer strings reach the model?
+python -m hiphop_rag eval --answers --questions eval/answers.jsonl       # generate and score
+python -m hiphop_rag eval --answers --more --questions eval/synthesis.jsonl
+python -m hiphop_rag eval --followups --questions eval/followups.jsonl
+python -m hiphop_rag eval --web-filter
+```
+
+Change one setting at a time and label each run. Settings are environment variables (`hiphop_rag/config.py`); a different chunking needs its own collection:
+
+```bash
+CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag chunk
+CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag index
+CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag eval --label chunk200
+```
+
+## Retrieval
+
+Each run reports chunk rank (first right chunk among the top 10, which is what the model sees) and article rank (among distinct articles). Article view, 43 questions:
+
+| Retriever | hit@1 | hit@3 | hit@5 | hit@10 | MRR |
+|---|---|---|---|---|---|
+| vector | 0.86 | 0.93 | 0.95 | 0.95 | 0.90 |
+| **vector + aliases (default)** | **0.88** | | | **0.95** | **0.91** |
+| bm25 | 0.65 | 0.93 | 0.95 | 0.98 | 0.79 |
+| hybrid (RRF), chunk or article fusion | 0.86 | 0.95 | 0.95 | 0.98 | 0.91 |
+| reranker on vector + aliases | 0.81 | | | | |
+
+- **Hybrid** (Reciprocal Rank Fusion of the top 50 from each) is ahead of vector by one question at hit@3 and hit@10 (one question = 2.3 points): too small to call an improvement, so it is off.
+- **Alias expansion** moved one question ("Jay Dee's debut solo album") from rank 4 to 1 with none worse, so it is on.
+- **Reranking** (bge-reranker-base, int8 ONNX on the CPU, top 30) lowered hit@1 for vector and hybrid to 0.81, mostly by ranking the artist article above the album article for "describe the album" questions. Off.
+- Persistent misses: two questions (ex15, ex25).
+
+## Credits database and router
+
+The plain-text extracts drop about half of the albums' Personnel lists (they sit in templates and column layouts). `credits` parses the wikitext instead: track listing templates, Personnel lines ("Name – roles (tracks)", "Role: names") and infobox fields, following wikilinks to canonical names. 2,460 of 2,523 releases have credits (141,122 rows).
+
+The rule-based router sends a question with a credit keyword plus a known release, track or person to the database, adds retrieval for "how/why/background", and sends everything else to retrieval. Database rows reach the model as numbered sources citing the article.
+
+| 20 credit questions | answer strings in the context |
+|---|---|
+| retrieval only (top 6 chunks) | 0.60 |
+| with the router | 0.95 |
+
+These questions were written after the database was built, so they show the gap it fills rather than general coverage. On the 43 retrieval questions the router sends 8 to the database, one of them a false positive.
+
+## Answers
+
+Scored against gold strings, without an LLM judge:
+
+- **correct**: every gold string is in the answer and the answer doesn't hedge ("the sources don't say …") anywhere. Compared after lowercasing and accent folding.
+- **declined**: the answer opens with a refusal phrase, or its last paragraph does. A refusal phrase elsewhere (a wrong answer whose bullet adds "there is no mention of X") is a hedge, not a decline.
+- **supported**: every gold string the answer states is in a source it cites.
+- **invalid citation**: a citation number past the end of the source list.
+
+The automatic score can't read meaning ("no Outkast album won Album of the Year" names the album and passes), so every answer was also read by hand. 2026-12-08, k=6, fixed seed:
+
+| | basic (30) | hard (19) | credits (20) | unanswerable declined (8) | seconds per answer |
+|---|---|---|---|---|---|
+| qwen3.5:4b, automatic | 0.93 | 0.95 | 0.90 | 8/8 | 3.1–5.4 |
+| qwen3.5:4b, reviewed | 0.90 | 0.89 | 0.90 | 8/8 | |
+| qwen3.5:9b, automatic | 0.97 | 0.89 | 0.90 | 8/8 | 3.7–5.3 |
+| qwen3.5:9b, reviewed | 0.93 | 0.89 | 0.90 | 8/8 | |
+
+Reviewed totals: 4B 62 of 69, 9B 63 of 69, so 9B is not measurably better here. No answer cited a nonexistent source. Failures by cause:
+
+- **Retrieval**: the source saying *Stankonia* preceded *Speakerboxxx/The Love Below* wasn't in the top 6; "Dave Cooley" was routed to Coolio pages.
+- **The sources don't say** (declining is faithful): who produced *most* of *Madvillainy*; which album "Ether" is on. 4B then guessed the album.
+- **Generation**: both models said no Outkast album won Album of the Year although their source said *Speakerboxxx/The Love Below* did, and both missed Organized Noize on *Aquemini*. 4B also cited a Plies album (214,902 first week) for a Lil Wayne million-seller claim.
+
+## Follow-up questions
+
+Does a source from the right article reach the model for a follow-up like "What year did that album come out?" after "Who produced Aquemini?"
+
+| 14 follow-ups | right article in the sources |
+|---|---|
+| follow-up alone | 0.00 |
+| searched with the two earlier questions | 0.71 |
+| plus two fixes | 0.93 |
+
+The fixes: a follow-up never goes to the credits database alone (merged questions make entity matches less certain), and "what role did X play" no longer reads as an instrument credit. The remaining miss is a three-turn chain where the oldest question pulls in the band's general article.
+
+## Explanatory questions, "more detail" and neighbour expansion
+
+Each synthesis question has 3–4 key points the articles state; a point is covered if the answer mentions any listed phrasing, and points never repeat the question's words. `--more` adds one "more detail" turn (the next sources in the ranking) and scores both answers together.
+
+| | key points covered | with "more detail" | "more detail" found nothing new | seconds |
+|---|---|---|---|---|
+| qwen3.5:4b | 0.67 | 0.84 | 5 of 14 | 5.8 |
+| qwen3.5:9b | 0.65 | 0.86 | 3 of 14 | 7.5 |
+| qwen3.5:9b + neighbour expansion (default) | 0.72 | 0.86 | 4 of 14 | 7.5 |
+
+Before neighbour expansion the first six sources already held 93% of the points, so most first-answer misses were the model leaving points out. The models tie on coverage; 9B is the default because it gives up less often when sources only imply an answer, not because a metric shows it.
+
+**Neighbour expansion.** Both models declined "What made Ja Rule lose popularity?", correctly: the top source was the last chunk of "Feuds > 50 Cent" (the 2018 flare-up), and the sentence that answers ("took a toll on Ja Rule's prominence") was in the chunk before it, ranked 16th. Loosening the prompt changed nothing and was reverted. `NEIGHBORS=3` merges each of the top three hits with its neighbouring chunks in the same section (removing the overlap) and drops later hits the merge absorbed. Earlier answers sent as history are trimmed to 2,000 characters, so the worst case still fits the 8k context.
+
+| qwen3.5:9b | without | with |
+|---|---|---|
+| synthesis: points covered | 0.65 | 0.72 |
+| synthesis: points present in the sources | 0.93 | 0.98 |
+| answers / hard / credits correct | 0.93 / 0.89 / 0.90 | unchanged, no question flipped |
+| unanswerable declined | 8 of 8 | 8 of 8 |
+| follow-ups | 0.93 | 0.93 |
+
+## Web lookup filter
+
+44 snippets written for 12 questions, 17 labelled keep. The rest are namesake traps (Common law, New Year's Eve, a TI calculator, "the game" in football) and true facts about the right artist that don't answer the question.
+
+| filter | precision | recall | wrong snippets kept |
+|---|---|---|---|
+| anchor only | 0.44 | 1.00 | 22 of 27 |
+| anchor + judge, 9B, first prompt | 0.94 | 0.88 | 1 |
+| anchor + judge, 4B, first prompt | 1.00 | 0.88 | 0 |
+| anchor + judge, 9B, with relevance rating (the app) | 0.89 | 1.00 | 2 |
+
+The anchor rule barely filters ("Common", "Be", "The Game" are ordinary words); it drops clearly unrelated pages before the judge runs. The relevance rating came from the first live test, where the snippet cap kept the first five results and cut the best one; the cap now keeps the highest rated. Both wrong snippets kept were rated 2 and are related context; discarding rating-1 snippets would have caught neither and dropped a correct one. The set is synthetic: it tests the filter's logic, not live search results.
+
+Live test (Claude, the Ja Rule question): the newer search tool (`web_search_20260318`) spent its three searches filtering results with code and cited nothing, so the app uses the basic tool. Opus cited 12 passages but used about 60k input tokens; Haiku cited 16 relevant passages in 14 s and is the default. The OpenAI and Gemini calls follow their documented APIs but have not been run against the live services.
