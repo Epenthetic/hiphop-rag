@@ -499,6 +499,16 @@ def test_credits_db_router_and_facts(cfg, monkeypatch):
     assert r.route("What part did Session Player play on guitar?").intents == ["instrument"]
     who = credits.facts(db, r.route("What did Test Producer produce?"))[0]["text"]
     assert "Test Album One (1999)" in who
+    # A title track on another album is not an answer about the album itself,
+    # but a song's appearances on albums are
+    db.execute("INSERT INTO releases VALUES ('Compilation', 'album', 2005, '', '')")
+    db.execute("INSERT INTO credits (release, list_no, track_num, track_title, person, person_raw, role, "
+               "role_group, scope, source) VALUES ('Compilation', 1, 3, 'Test Album One', 'Someone', "
+               "'Someone', 'producer', 'producer', '', 'track listing')")
+    ro = r.route("Who produced Test Album One?")
+    assert [s["metadata"]["title"] for s in credits.facts(db, ro)] == ["Test Album One"]
+    db.execute("UPDATE releases SET page_type = 'song' WHERE title = 'Test Album One'")
+    assert [s["metadata"]["title"] for s in credits.facts(db, ro)] == ["Test Album One", "Compilation"]
 
 
 def test_check_answer_scores_correctness_citations_and_refusal():

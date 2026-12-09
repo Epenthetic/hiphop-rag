@@ -475,6 +475,9 @@ def facts(db: sqlite3.Connection, route) -> list[dict]:
             if rows:
                 out.append(_source(name, "Credits (track listing, personnel, infobox)", url(name),
                                    f"Credits for {name} ({', '.join(groups)}):\n{_fmt_rows(rows)}"))
+            kind_row = db.execute("SELECT page_type FROM releases WHERE title = ?", (name,)).fetchone()
+            if kind_row and kind_row[0] == "album":
+                continue       # an album's title track elsewhere is a different question
             title = display_name(name)
         else:
             title = name
