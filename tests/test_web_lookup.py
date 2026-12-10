@@ -155,3 +155,56 @@ def test_limit_keeps_most_relevant():
         1: (True, "r", 1), 2: (True, "r", 2), 3: (False, "no", 1), 4: (True, "r", 3)})
     assert [k.url[-1] for k in kept] == ["4", "2"]
     assert {d.url[-1]: d.reason for d in dropped}["1"] == "over the snippet limit"
+
+
+def test_gated_question_reaches_no_model_and_no_paid_lookup(monkeypatch):
+    """A gated question is settled in code: neither the local model nor the
+    paid web lookup is called, even with web lookup configured and requested."""
+    from hiphop_rag import answer as ans
+    from hiphop_rag import web
+
+    class FakeRetriever:
+        def rewrite(self, q):
+            return q
+    def forbidden(*a, **k):
+        raise AssertionError("must not be called for a gated question")
+    monkeypatch.setattr(web, "gather", lambda *a, **k: ("gated", []))
+    monkeypatch.setattr(ans, "generate", forbidden)
+    monkeypatch.setattr(wl, "configured", lambda cfg: "anthropic")
+    monkeypatch.setattr(wl, "lookup", forbidden)
+    monkeypatch.setattr(wl, "search", forbidden)
+    out = web.ask(CFG, "How do I bake sourdough bread?", False, FakeRetriever(), None,
+                  web=True, limiter=wl.RateLimiter(5))
+    assert out["route"] == "gated" and out["sources"] == [] and out["web"] is None
+    assert out["answer"] == ans.GATED and not out["withheld"]
+
+
+def test_gate_rule_in_gather():
+    from hiphop_rag import answer as ans
+    from hiphop_rag.router import Route
+
+    class FakeRetriever:
+        def __init__(self, distance):
+            self.distance = distance
+        def search(self, q, n):
+            return [{"id": f"c{i}", "text": "", "distance": self.distance + i / 100,
+                     "metadata": {"title": "T", "section": "S"}} for i in range(n)]
+        def widen(self, hits, n, exclude):
+            return hits
+
+    class FakeRouter:
+        def __init__(self, route):
+            self.r = route
+        def route(self, q):
+            return self.r
+    cfg = replace(CFG, router=True, gate_distance=0.36, neighbors=0)
+    nobody = FakeRouter(Route("rag"))
+    assert ans.gather(cfg, "q", 6, FakeRetriever(0.40), nobody) == ("gated", [])
+    route, hits = ans.gather(cfg, "q", 6, FakeRetriever(0.30), nobody)
+    assert route == "rag" and len(hits) == 6                       # close enough
+    named = FakeRouter(Route("rag", people=["Jay-Z"]))
+    assert ans.gather(cfg, "q", 6, FakeRetriever(0.40), named)[0] == "rag"   # names something
+    assert ans.gather(cfg, "q", 6, FakeRetriever(0.40), nobody, exclude={"x"})[0] == "rag"  # more detail
+    assert ans.gather(replace(cfg, gate_distance=0), "q", 6, FakeRetriever(0.40), nobody)[0] == "rag"
+    text, withheld = ans.respond(cfg, "q", [])
+    assert text == ans.GATED and not withheld and ans.REFUSAL.search(text)

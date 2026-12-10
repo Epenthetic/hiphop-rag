@@ -31,6 +31,7 @@ question ──router──> database rows and/or nearest chunks ──> numbere
 - **chunk**: splits on section headings, then into ~300-word chunks with 50 words of overlap. Each chunk is embedded as "Title > Section" plus its text.
 - **router**: finds names of releases, songs and people in the question. Credit questions (produced, wrote, played…) about a known release or song go to the database. "How/why", or a question naming only people, adds retrieval, and everything else uses retrieval only. Titles made of ordinary words ("The Beat") count only when capitalized in the question.
 - **entity steering**: retrieval also searches inside the articles of the names found, including the album of a named song ("Ether" plus Nas → *Stillmatic*), and ranks those chunks slightly higher.
+- **relevance gate**: a question that names nothing in the corpus and has no close match is declined in code with a fixed sentence. It never reaches the local model or the optional paid web lookup.
 - **neighbour expansion**: each of the top three hits is joined with the chunks before and after it in its section, so an answer that straddles a chunk boundary isn't lost.
 - **answer**: `qwen3.5:9b` answers only from the numbered sources, cites them, and says so when they don't contain the answer. An answer that cites no source and doesn't decline is withheld, which blocks prompt injections that make the model answer from its own knowledge.
 
@@ -84,7 +85,7 @@ The web UI shows each answer with linked citations, the route taken and the retr
 
 The server uses only the standard library and listens on localhost. It rejects foreign Host headers, renders all text with `textContent` under a strict Content-Security-Policy, and keeps no state between requests.
 
-Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: `CHAT_MODEL`, `TOP_K`, `RETRIEVER=vector|bm25|hybrid`, `ALIASES`, `RERANK`, `ROUTER`, `ENTITY_STEER`, `ENTITY_BONUS`, `NEIGHBORS`, `COLLECTION`. If you change `EMBED_MODEL`, use a new `COLLECTION`: the index refuses queries from a different embedder.
+Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: `CHAT_MODEL`, `TOP_K`, `RETRIEVER=vector|bm25|hybrid`, `ALIASES`, `RERANK`, `ROUTER`, `ENTITY_STEER`, `ENTITY_BONUS`, `GATE_DISTANCE`, `NEIGHBORS`, `COLLECTION`. If you change `EMBED_MODEL`, use a new `COLLECTION`: the index refuses queries from a different embedder.
 
 On an 8 GB GPU, the 9B model with an 8k context runs mostly on the GPU. On the 38-question answer set the median is 2.1 s per answer (search about 0.1 s of it); explanations take longer, and the first question after a start also loads the model. Eval runs unload the model when they finish. Otherwise free the VRAM with `ollama stop qwen3.5:9b`.
 

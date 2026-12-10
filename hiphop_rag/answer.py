@@ -82,6 +82,17 @@ def gather(cfg: Config, question: str, k: int | None = None,
     from .router import get_router
     router = router or get_router(cfg)
     r = router.route(question)
+    # ("more detail" skips it: the question passed on its first turn, and the
+    # next sources in the ranking are farther by design)
+    if (r.route == "rag" and not (r.releases or r.tracks or r.people) and cfg.gate_distance
+            and not exclude):
+        hits = search(k)
+        # The gate: decided here, in code, from the local index. A gated
+        # question reaches neither the local model nor the optional paid web
+        # lookup, which runs only on questions that get sources.
+        if not hits or min(h["distance"] for h in hits) > cfg.gate_distance:
+            return "gated", []
+        return "rag", hits
     facts = credits.facts(credits.connect(cfg), r) if r.route != "rag" else []
     facts = [f for f in facts if f["id"] not in exclude]
     if r.route == "sql" and facts and not followup:
@@ -136,6 +147,8 @@ REFUSAL = re.compile(
     re.I)
 CITE = re.compile(r"\[(\d+)\]")
 UNCITED = "The sources don't answer this question."
+GATED = ("The sources don't answer this question: it names nothing in these hip-hop articles "
+         "(1997-2009) and no article is a close match, so it wasn't sent to the model.")
 UNCITED_MORE = "These sources add nothing new that can be cited."
 
 
@@ -157,7 +170,11 @@ def check_cited(text: str, n_sources: int, more: bool = False) -> tuple[str, boo
 
 def respond(cfg: Config, question: str, hits: list[dict], history: list[dict] | None = None,
             more: bool = False) -> tuple[str, bool]:
-    """Generate an answer from the sources and apply check_cited."""
+    """Generate an answer from the sources and apply check_cited. No sources
+    (the gate in gather, or an empty index): the fixed GATED answer, without
+    calling the model."""
+    if not hits:
+        return GATED, False
     text = generate(cfg, build_messages(question, hits, history, more=more))
     return check_cited(text, len(hits), more)
 
@@ -208,6 +225,9 @@ def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:
     route, hits = gather(cfg, question, k, retriever)
     if cfg.router:
         print(f"Route: {route}")
+    if route == "gated":
+        print(GATED)
+        return
     if not hits:
         print("Index is empty. Run index first.")
         return

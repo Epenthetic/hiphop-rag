@@ -70,6 +70,10 @@ class Config:
     # question (retrieve.py); ENTITY_BONUS lowers their chunks' distance
     entity_steer: bool = _env("ENTITY_STEER", "1") == "1"
     entity_bonus: float = float(_env("ENTITY_BONUS", "0.05"))
+    # Decline without calling any model when the question names nothing the
+    # router knows and its nearest chunk is farther than this (answer.py).
+    # 0 turns the gate off.
+    gate_distance: float = float(_env("GATE_DISTANCE", "0.36"))
     rerank_depth: int = int(_env("RERANK_DEPTH", "30"))
     rerank_repo: str = _env("RERANK_REPO", "Xenova/bge-reranker-base")
     rerank_file: str = _env("RERANK_FILE", "onnx/model_int8.onnx")
@@ -123,6 +127,7 @@ class Config:
             "router": self.router,
             "entity_steer": self.entity_steer,
             "entity_bonus": self.entity_bonus if self.entity_steer else None,
+            "gate_distance": self.gate_distance,
             "rerank_depth": self.rerank_depth,
             "rerank_model": f"{self.rerank_repo}/{self.rerank_file}" if self.rerank else None,
             "top_k": self.top_k,

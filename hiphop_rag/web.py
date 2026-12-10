@@ -61,7 +61,8 @@ def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, r
                          exclude=exclude, followup=bool(history))
     web_result = None
     provider = web_lookup.configured(cfg)
-    if web and provider and not retrieve_only:
+    # A gated question has no sources and never reaches the paid lookup
+    if web and provider and not retrieve_only and route != "gated":
         if limiter is not None and not limiter.allow():
             web_result = web_lookup.Lookup(provider, error="web lookup limit reached for this hour")
         else:
@@ -73,7 +74,7 @@ def ask(cfg: Config, question: str, retrieve_only: bool, retriever: Retriever, r
                 "web": h["metadata"].get("kind") == "web"}
                for n, h in enumerate(hits, 1)]
     answer, withheld = None, False
-    if hits and not retrieve_only:
+    if (hits or route == "gated") and not retrieve_only:
         answer, withheld = respond(cfg, question, hits, history, more=more)
     return {"question": question, "route": route if cfg.router else None,
             "searched": retriever.rewrite(searched), "answer": answer, "withheld": withheld,

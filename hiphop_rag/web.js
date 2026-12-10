@@ -121,7 +121,8 @@ function render(data, more, retrieveOnly) {
   const bits = [];
   if (data.route) bits.push(`route: ${data.route}`);
   if (data.searched && data.searched !== data.question) bits.push(`searched: ${data.searched}`);
-  if (!data.sources.length) bits.push(more ? "no further sources" : "no sources: run index first");
+  if (data.route === "gated") bits.push("no close source; not sent to the model");
+  else if (!data.sources.length) bits.push(more ? "no further sources" : "no sources: run index first");
   if (bits.length) sec.append(el("div", bits.join(" · "), { class: "meta" }));
   if (data.web) sec.append(webBlock(data.web));
   if (data.answer) sec.append(answerBlock(data.answer, data.sources.length, turnNo));

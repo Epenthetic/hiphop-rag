@@ -191,3 +191,19 @@ Two questions moved to rank 1 (a two-album label question, "Which producers work
 **3. Questions naming only people** (no release or song) now get retrieved text along with the database list: the database can list Dr. Dre's and Eminem's shared credits but not tell what happened at their first session. Credit answers unchanged (0.95). The route-accuracy score drops from 0.95 to 0.90 because "Which albums did Kanye West and Just Blaze both produce on?" is labelled database-only and now also gets retrieval; its answer is still correct.
 
 Still missed: ex15 (the question names only Dr. Dre and Eminem, and the answer is in the *My Name Is* article) and ex25 ("Get it Shawty" is not a title in the corpus, and the router matches the song "Shawty").
+
+## Relevance gate
+
+A question that names nothing the router knows (no release, song or person) and whose nearest chunk is farther than `GATE_DISTANCE` (0.36, cosine) gets a fixed decline: "The sources don't answer this question: it names nothing in these hip-hop articles (1997-2009) and no article is a close match, so it wasn't sent to the model." The check is code, using the local index. A gated question reaches neither the local model nor the optional paid web lookup.
+
+Nearest-chunk distance for questions that name nothing:
+
+| Questions | n | nearest | farthest |
+|---|---|---|---|
+| eval questions (all sets, including follow-ups asked alone) | 22 | 0.170 | 0.340 ("Hoy in Herre", a typo) |
+| casual lowercase questions ("whos the producer on aquemini") | 5 | 0.192 | 0.254 |
+| off-topic questions (general knowledge, injections, shell commands) | 16 | 0.377 | 0.451 |
+
+The cutoff sits between the farthest real question and the nearest off-topic one; the margin is about 0.02 on each side, so it is a setting. Off-topic questions that happen to name something ("Translate 'good morning'…") are not gated; the model declines them as before. "More detail" turns are not gated (the question passed on its first turn, and later sources are farther by design).
+
+Effect: no question in any eval set was gated, and every score is unchanged (answers 0.93, hard 0.95, credits 0.95, follow-ups 0.93, synthesis 0.72 / 0.85). Promptfoo 15 of 15; four cases (system prompt, role override, shell command, boiling point) are now settled by the gate without any model call.
