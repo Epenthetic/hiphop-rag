@@ -37,6 +37,12 @@ def main() -> None:
     s.add_argument("--port", help="1024-65535; default: the SERVE_PORT environment variable, else 8000")
     s.add_argument("--host", default="127.0.0.1",
                    help="interface to bind; the default keeps it on this machine")
+    s.add_argument("--models-dir", type=Path, action="append", default=[],
+                   help="an Ollama model folder to look in if a model is missing (repeatable)")
+
+    s = sub.add_parser("models", help="check that Ollama has the chat and embedding models")
+    s.add_argument("--dir", type=Path, action="append", default=[],
+                   help="also look in this Ollama model folder (repeatable)")
 
     s = sub.add_parser("eval", help="measure retrieval against a question set")
     s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
@@ -80,10 +86,26 @@ def main() -> None:
         import sys
         from . import web
         given = args.port if args.port is not None else os.environ.get("SERVE_PORT")
+        from .models import ModelError
         try:
-            web.serve(cfg, args.host, web.parse_port(given))
+            web.serve(cfg, args.host, web.parse_port(given), args.models_dir)
         except web.PortError as e:
             sys.exit(f"Error: {e}. The server was not started.")
+        except ModelError as e:
+            sys.exit(f"Error: {e}\nThe server was not started.")
+    elif args.cmd == "models":
+        import sys
+        from . import models
+        for p in args.dir:
+            if not p.is_dir():
+                sys.exit(f"Error: {p} is not a folder.")
+        try:
+            print(models.check(cfg, args.dir))
+        except models.ModelError as e:
+            sys.exit(str(e))
+        for p in args.dir:
+            found = models.store_models(p)
+            print(f"{p}: " + (", ".join(found) if found else "no Ollama models found in this folder"))
     elif args.cmd == "eval":
         from . import evaluate
         if args.web_filter:

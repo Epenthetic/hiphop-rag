@@ -19,10 +19,11 @@ import errno
 import json
 import os
 import socket
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from . import web_lookup
+from . import models, web_lookup
 from .answer import gather, how_found, respond, search_text, source_ids
 from .config import Config
 from .retrieve import Retriever
@@ -206,6 +207,14 @@ class Server(HTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def handle_error(self, request, client_address) -> None:
+        """A client that disconnects before its reply (a closed tab, a timed-out
+        script) is routine; log one line instead of a traceback."""
+        if isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            print(f"{client_address[0]} disconnected before the reply was sent")
+            return
+        super().handle_error(request, client_address)
+
 
 DEFAULT_PORT = 8000
 
@@ -254,13 +263,21 @@ def bind(host: str, port: int, handler) -> Server:
         raise PortError(f"can't listen on {host}:{port}: {e.strerror or e}") from None
 
 
-def serve(cfg: Config, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
-    """Raises PortError, before the index is loaded, if the port can't be used."""
+def serve(cfg: Config, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
+          models_dirs: list = ()) -> None:
+    """Raises PortError, before the index is loaded, if the port can't be used,
+    and models.ModelError if Ollama lacks a required model (checked before
+    serving, so a missing model is reported at start, not as failed questions)."""
     port = parse_port(port)
     if host not in LOOPBACK:
         print(f"Warning: binding {host} makes the UI reachable from other machines, "
               "with no authentication.")
     server = bind(host, port, BaseHTTPRequestHandler)  # claim the port before loading the index
+    try:
+        print(models.check(cfg, list(models_dirs)))
+    except models.ModelError:
+        server.server_close()
+        raise
     server.RequestHandlerClass = make_handler(cfg)
     print(f"Serving on http://{host}:{port}  (Ctrl+C to stop)")
     try:

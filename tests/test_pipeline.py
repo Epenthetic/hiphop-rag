@@ -738,3 +738,58 @@ def test_bind_reports_port_in_use():
             bind("127.0.0.1", first.server_address[1], BaseHTTPRequestHandler)
     finally:
         first.server_close()
+
+
+def _fake_store(folder, models, layout=("manifests", "registry.ollama.ai", "library")):
+    for m in models:
+        name, tag = m.split(":")
+        d = folder.joinpath(*layout, name)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / tag).write_text("{}")
+
+
+def test_model_check_finds_folders_that_hold_missing_models(cfg, tmp_path, monkeypatch):
+    from hiphop_rag import models
+    old, empty = tmp_path / "old_store", tmp_path / "empty_store"
+    _fake_store(old, ["nomic-embed-text:latest", "qwen3.5:9b"])
+    _fake_store(old, ["qwen3.5:4b"], ("manifests-v2", "ollama.com", "library"))
+    empty.mkdir()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "server-1.log").write_text(
+        f'msg="server config" env="map[OLLAMA_MODELS:{old} OLLAMA_NOPRUNE:false]"\n')
+    monkeypatch.delenv("OLLAMA_MODELS", raising=False)
+    monkeypatch.setattr(models.Path, "home", lambda: tmp_path / "home")
+
+    assert models.store_models(old) == ["nomic-embed-text:latest", "qwen3.5:4b", "qwen3.5:9b"]
+    assert models.logged_stores([logs]) == [old]
+
+    c = replace(cfg, embedder="ollama", chat_model="qwen3.5:9b", embed_model="nomic-embed-text")
+    monkeypatch.setattr(models, "installed", lambda cfg: ["qwen3.5:9b", "nomic-embed-text:latest"])
+    assert "qwen3.5:9b (chat)" in models.check(c, dirs=[logs])
+
+    # After a drive letter change: Ollama runs, but with an empty model folder
+    monkeypatch.setattr(models, "installed", lambda cfg: ["qwen3.5:9b"])
+    with pytest.raises(models.ModelError) as e:
+        models.check(c, [empty], dirs=[logs])
+    report = str(e.value)
+    assert "lacks: nomic-embed-text (embedding model)" in report
+    assert f"{old}  (named in Ollama's logs)" in report and str(empty) not in report
+    assert "ollama pull nomic-embed-text" in report
+
+    monkeypatch.setattr(models, "installed", lambda cfg: None)
+    with pytest.raises(models.ModelError, match="isn't reachable"):
+        models.check(c, dirs=[logs])
+
+
+def test_serve_stops_before_loading_when_a_model_is_missing(cfg, monkeypatch):
+    from hiphop_rag import models, web
+    def missing(cfg, extra=(), dirs=None):
+        raise models.ModelError("Ollama is running but lacks: x")
+    monkeypatch.setattr(models, "check", missing)
+    loaded = []
+    monkeypatch.setattr(web, "make_handler", lambda cfg: loaded.append(1))
+    with pytest.raises(models.ModelError):
+        web.serve(cfg, "127.0.0.1", 8125)
+    assert not loaded
+    web.bind("127.0.0.1", 8125, web.BaseHTTPRequestHandler).server_close()   # port released

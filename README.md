@@ -74,6 +74,8 @@ scripts/serve.sh --port 8080            # macOS / Linux
 
 The port is `-Port`/`--port`, else `SERVE_PORT`, else 8000. A port that is given but can't be used stops the launch with the reason, and the server never falls back to another port. That covers a value that isn't a number, one outside 1–65535, the reserved system ports 1–1023, a port already in use, and one the OS blocks (such as Windows' excluded port ranges). `-WebLookup anthropic` (`--web anthropic`) turns on the optional web lookup for that run.
 
+Before serving, the server checks that Ollama has the chat and embedding models (`python -m hiphop_rag models` runs the same check alone). If one is missing, for example because Ollama's model location changed, it stops and lists the Ollama model folders it can find and the models in each. It looks in `OLLAMA_MODELS`, Ollama's default folder, and every folder named in Ollama's server logs. You can then point Ollama back at the right folder instead of downloading again. To search another folder, pass `-ModelsDir <path>` (`--models-dir`), or `-PickModelsDir` to choose it in File Explorer. `-ChatModel <name>` (`--chat-model`) answers with another model Ollama has, for that run only. The evaluation results are for the default, `qwen3.5:9b`.
+
 The web UI shows each answer with linked citations, the route taken and the retrieved text. Answers form a conversation:
 
 - **Follow-ups** ("what role did his feud with 50 Cent play?") are searched together with the earlier questions.
@@ -132,10 +134,11 @@ hiphop_rag/
   router.py, answer.py           database vs retrieval routing; prompt and generation
   web.py, web.html, web.js       local web UI
   web_lookup.py                  optional cloud web search with local filtering
+  models.py                      Ollama model check; finds model folders if one is missing
   evaluate.py                    retrieval, context, answer, follow-up and filter metrics
 eval/            question sets
 scripts/         server launch scripts
-security/        Promptfoo adversarial tests
+security/        Promptfoo adversarial tests and a results summary
 docs/            evaluation details
 tests/           offline tests
 ```
