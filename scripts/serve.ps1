@@ -19,7 +19,7 @@ model Ollama has, for this run only.
 scripts\serve.ps1
 scripts\serve.ps1 -Port 8080
 scripts\serve.ps1 -WebLookup anthropic
-scripts\serve.ps1 -ModelsDir "G:\LLM"
+scripts\serve.ps1 -ModelsDir "D:\Ollama\models"
 scripts\serve.ps1 -PickModelsDir
 scripts\serve.ps1 -ChatModel qwen3.5:4b
 #>
