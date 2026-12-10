@@ -17,6 +17,7 @@ Where it looks for model folders:
 """
 import os
 import re
+import time
 from pathlib import Path
 
 import requests
@@ -144,3 +145,24 @@ def check(cfg: Config, extra: list[Path] = (), dirs: list[Path] | None = None) -
         lines.append("The search index records the embedding model that built it and refuses "
                      "another; switching embedding models means a full re-index.")
     raise ModelError("\n".join(lines))
+
+
+def post(url: str, body: dict, timeout: float) -> requests.Response:
+    """POST to Ollama; retry once after a server error or a dropped connection.
+
+    Ollama's runner for the 9B model crashes now and then on this machine
+    (llama-server exit 0xc0000409; seen 3-11 times per Ollama session in its
+    logs). Ollama reloads the model and the next request works, but the
+    request in flight gets a 500. Errors in the request itself (4xx) are not
+    retried: repeating them can't help."""
+    for attempt in (1, 2):
+        try:
+            r = requests.post(url, json=body, timeout=timeout)
+            if r.status_code < 500 or attempt == 2:
+                r.raise_for_status()
+                return r
+        except requests.ConnectionError:
+            if attempt == 2:
+                raise
+        time.sleep(2)
+    raise AssertionError("unreachable")

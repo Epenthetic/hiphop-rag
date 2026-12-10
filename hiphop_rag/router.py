@@ -51,6 +51,12 @@ class Route:
 
 
 class Router:
+    # Detection rules added in D41, kept as switches so each can be measured alone
+    ONE_WORD_TRACKS = True    # one-word song titles count (if the corpus mostly capitalizes them)
+    CAPS_FOR_ORDINARY = True  # a title made only of ordinary words must be capitalized in the question
+    TRACK_ALBUMS = True       # a matched song adds the article of its album(s) to Route.pages
+    PEOPLE_ALSO_RAG = True    # credit questions naming only people also get retrieved text
+
     def __init__(self, cfg: Config):
         self.db = sqlite3.connect(cfg.credits_path)
         import json
@@ -59,6 +65,7 @@ class Router:
         cases = case_counts(p["text"] for p in pages)
         self.entities: dict[str, tuple[str, str]] = {}   # norm text -> (kind, value)
         self.page_of: dict[str, str] = {}                # norm text -> article title, if it has one
+        self.needs_caps: set[str] = set()                # keys made only of ordinary words
 
         def add(text: str, kind: str, value: str, page: str | None = None) -> None:
             key = norm(text)
@@ -69,6 +76,12 @@ class Router:
                 if len(key) < 4 or not c or c[0] >= c[1]:
                     return                         # ordinary word or too short
             self.entities[key] = (kind, value)
+            # "the beat", "changes": ordinary words; only a capitalized
+            # "The Beat" in the question is taken as the title
+            # (words of three letters or fewer count as ordinary: in a corpus
+            # full of titles, even "get" is capitalized more often than not)
+            if all(len(w) <= 3 or (c := cases.get(w)) is None or c[0] >= c[1] for w in key.split()):
+                self.needs_caps.add(key)
             if page:
                 self.page_of[key] = page
 
@@ -88,8 +101,16 @@ class Router:
                 "HAVING COUNT(DISTINCT release) >= 3"):
             add(person, "person", person)
         for (title,) in self.db.execute("SELECT DISTINCT title FROM tracks"):
-            if title.lower() not in GENERIC_TRACKS and len(norm(title).split()) >= 2:
+            if title.lower() not in GENERIC_TRACKS and (
+                    self.ONE_WORD_TRACKS or len(norm(title).split()) >= 2):
                 add(title, "track", title)
+        # song title -> [(release, page type, names on that track listing line)]
+        self.track_releases: dict[str, list[tuple[str, str, str]]] = {}
+        for title, release, ptype, artists, feat in self.db.execute(
+                "SELECT t.title, t.release, r.page_type, COALESCE(r.artists, ''), "
+                "COALESCE(t.featuring, '') FROM tracks t JOIN releases r ON r.title = t.release"):
+            self.track_releases.setdefault(title.lower(), []).append(
+                (release, ptype, f"{artists} {feat}"))
         self.by_length = sorted(self.entities, key=lambda k: -len(k))
 
     def route(self, question: str) -> Route:
@@ -103,6 +124,8 @@ class Router:
         r = Route("rag", intents)
         for key in self.by_length:
             if f" {key} " in text:
+                if self.CAPS_FOR_ORDINARY and key in self.needs_caps and not capitalized(key, question):
+                    continue
                 kind, value = self.entities[key]
                 bucket = {"release": r.releases, "track": r.tracks, "person": r.people}[kind]
                 if value not in bucket:
@@ -111,9 +134,47 @@ class Router:
                 if page and page not in r.pages:
                     r.pages.append(page)
                 text = text.replace(f" {key} ", " | ")
+        if self.TRACK_ALBUMS:
+            for t in r.tracks:
+                for page in self.albums_for(t, r.people):
+                    if page not in r.pages:
+                        r.pages.append(page)
         if intents and (r.releases or r.tracks or r.people):
             r.route = "both" if re.search(STORY, q) else "sql"
+            # Names only, no release or song: the database can list their
+            # credits but not tell what happened ("the beat Dr. Dre first
+            # played for Eminem"), so retrieved text joins the list (D41)
+            if self.PEOPLE_ALSO_RAG and not (r.releases or r.tracks):
+                r.route = "both"
         return r
+
+    def albums_for(self, track: str, people: list[str], n: int = 2) -> list[str]:
+        """The releases most likely meant by a song title: those whose artist
+        or featured guests include the most people named in the question
+        ("Jay-Z ... Eminem ... Renegade" -> The Blueprint, where Jay-Z is the
+        artist and Eminem the guest). With no named person to go by, only an
+        unambiguous title (one or two releases) is used."""
+        options = self.track_releases.get(track.lower(), [])
+        scored = [(sum(p.lower() in names.lower() for p in people), ptype == "album", rel)
+                  for rel, ptype, names in options]
+        if people and any(s[0] for s in scored):
+            scored = [s for s in scored if s[0]]
+        elif len(options) > 2:
+            return []
+        return [rel for *_, rel in sorted(scored, key=lambda s: (-s[0], not s[1]))[:n]]
+
+
+def capitalized(key: str, question: str) -> bool:
+    """Whether the words of `key` appear capitalized in the question. Words
+    of three letters or fewer ("the", "of") don't count, except as the only
+    word."""
+    words = key.split()
+    m = re.search(r"[\W_]+".join(re.escape(w) for w in words), question, re.I)
+    if not m:
+        return True             # spelled differently from the key (accents, punctuation): don't block
+    found = re.findall(r"[^\W_]+", m.group())
+    long = [w for w in found if len(w) > 3] or found
+    return all(w[0].isupper() for w in long)
 
 
 _shared: dict[tuple, Router] = {}

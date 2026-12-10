@@ -68,8 +68,8 @@ class Config:
     router: bool = _env("ROUTER", "1") == "1"
     # Also search inside the articles of names the router finds in the
     # question (retrieve.py); ENTITY_BONUS lowers their chunks' distance
-    entity_steer: bool = _env("ENTITY_STEER", "0") == "1"
-    entity_bonus: float = float(_env("ENTITY_BONUS", "0"))
+    entity_steer: bool = _env("ENTITY_STEER", "1") == "1"
+    entity_bonus: float = float(_env("ENTITY_BONUS", "0.05"))
     rerank_depth: int = int(_env("RERANK_DEPTH", "30"))
     rerank_repo: str = _env("RERANK_REPO", "Xenova/bge-reranker-base")
     rerank_file: str = _env("RERANK_FILE", "onnx/model_int8.onnx")

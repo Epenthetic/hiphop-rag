@@ -3,7 +3,6 @@ import hashlib
 import math
 import re
 
-import requests
 
 from .config import Config
 
@@ -17,10 +16,8 @@ class OllamaEmbedder:
         self.name = f"ollama:{self.model}"
 
     def _embed(self, texts: list[str]) -> list[list[float]]:
-        r = requests.post(self.url, json={"model": self.model, "input": texts},
-                          timeout=300)
-        r.raise_for_status()
-        return r.json()["embeddings"]
+        from .models import post
+        return post(self.url, {"model": self.model, "input": texts}, timeout=300).json()["embeddings"]
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return self._embed([self.doc_prefix + t for t in texts])

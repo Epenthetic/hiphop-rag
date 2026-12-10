@@ -14,6 +14,7 @@ import re
 import requests
 
 from .config import Config
+from .models import post
 from .retrieve import Retriever
 
 SYSTEM_PROMPT = """You answer questions about hip-hop using only the numbered sources provided.
@@ -165,9 +166,7 @@ def generate(cfg: Config, messages: list[dict]) -> str:
     body = {"model": cfg.chat_model, "messages": messages, "stream": False, "think": cfg.chat_think,
             "options": {"temperature": 0.1, "num_ctx": cfg.chat_ctx, "seed": cfg.chat_seed}}
     for attempt in range(2):
-        r = requests.post(cfg.ollama_url.rstrip("/") + "/api/chat", json=body, timeout=600)
-        r.raise_for_status()
-        data = r.json()
+        data = post(cfg.ollama_url.rstrip("/") + "/api/chat", body, timeout=600).json()
         content = data["message"]["content"].strip()
         if content:
             return content

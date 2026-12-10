@@ -793,3 +793,74 @@ def test_serve_stops_before_loading_when_a_model_is_missing(cfg, monkeypatch):
         web.serve(cfg, "127.0.0.1", 8125)
     assert not loaded
     web.bind("127.0.0.1", 8125, web.BaseHTTPRequestHandler).server_close()   # port released
+
+
+def test_ollama_post_retries_once_on_server_error(monkeypatch):
+    import requests
+    from hiphop_rag import models
+    calls = []
+    def fake(url, json, timeout, codes):
+        calls.append(1)
+        r = requests.Response()
+        r.status_code = codes[len(calls) - 1]
+        r._content = b"{}"
+        return r
+    monkeypatch.setattr(models.time, "sleep", lambda s: None)
+    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout: fake(url, json, timeout, [500, 200]))
+    assert models.post("http://x", {}, 1).status_code == 200 and len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout: fake(url, json, timeout, [500, 500]))
+    with pytest.raises(requests.HTTPError):
+        models.post("http://x", {}, 1)
+    calls.clear()
+    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout: fake(url, json, timeout, [404]))
+    with pytest.raises(requests.HTTPError):
+        models.post("http://x", {}, 1)
+    assert len(calls) == 1                     # a bad request is not repeated
+
+
+def test_router_detection_rules(cfg, monkeypatch):
+    from hiphop_rag import credits
+    from hiphop_rag.router import Router, capitalized
+    assert capitalized("the beat", "Who made The Beat?")
+    assert not capitalized("the beat", "The beat for which track")
+    assert not capitalized("get it", "Get it Shawty")
+    assert capitalized("in da club", "who produced in da club") is False
+    monkeypatch.setattr(credits, "fetch", lambda c, titles, refresh=False:
+                        {t: WIKITEXT for t in titles if t == "Test Album One"})
+    credits.build(cfg)
+    r = Router(cfg)
+    # A song points to the album it is on
+    route = r.route("Who is featured on Basement Song?")
+    assert route.tracks == ["Basement Song"] and "Test Album One" in route.pages
+    # With several releases to choose from, the one whose artist is named wins
+    r.track_releases["basement song"] = [("Other Album", "album", "Someone Else"),
+                                         ("Third Album", "album", "Nobody"),
+                                         ("Test Album One", "album", "Test Artist Guest Rapper")]
+    assert r.albums_for("Basement Song", ["Test Artist"]) == ["Test Album One"]
+    assert r.albums_for("Basement Song", []) == []          # ambiguous, nobody named
+    # Credit questions naming only people also get retrieved text
+    assert r.route("What did Test Producer produce?").route == "both"
+
+
+def test_steering_adds_chunks_from_named_articles(cfg, monkeypatch):
+    from dataclasses import replace as dc_replace
+    from hiphop_rag.retrieve import Retriever
+    from hiphop_rag.router import Route
+    c = dc_replace(cfg, entity_steer=True, entity_bonus=0.05, retriever="vector", rerank=False,
+                   router=True)
+    c.credits_path.parent.mkdir(parents=True, exist_ok=True)
+    c.credits_path.touch()                     # steering needs a built credits database
+    ret = Retriever(c)
+    hit = lambda i, title, d: {"id": i, "text": "", "metadata": {"title": title}, "distance": d}
+    def search(vec, k, where=None):
+        if where == {"title": "Named"}:
+            return [hit("n1", "Named", 0.33)]
+        return [hit("g1", "Other", 0.30), hit("g2", "Other", 0.31)][:k]
+    class FakeStore: pass
+    store = FakeStore(); store.search = search
+    ret._store = store
+    ret._embedder = type("E", (), {"embed_query": lambda self, q: [0.0], "name": "x"})()
+    ret._router = type("R", (), {"route": lambda self, q: Route("rag", pages=["Named"])})()
+    ids = [h["id"] for h in ret.search("question", 2)]
+    assert ids == ["n1", "g1"]                 # 0.33 - 0.05 bonus ranks first

@@ -68,7 +68,9 @@ class Retriever:
             from .rerank import rerank
             hits = self.first_stage(question, max(k, self.cfg.rerank_depth), where)
             hits = rerank(self.cfg, question, hits)[:k]
-        if self.cfg.entity_steer and where is None and self.mode == "vector":
+        # Needs the router's name tables, so not before `credits` has been built
+        if (self.cfg.entity_steer and self.cfg.router and where is None and self.mode == "vector"
+                and self.cfg.credits_path.exists()):
             hits = self.steer(original, question, hits, k)
         return hits
 

@@ -169,3 +169,25 @@ The first rerun also found a server problem: Python's `HTTPServer` sets `SO_REUS
 ## Latency
 
 On Windows, the default Ollama address `http://localhost:11434` cost about 2 s per request: "localhost" resolves to IPv6 (`::1`) first, Ollama listens only on IPv4, and the client waits before falling back. An embedding took 2,090 ms through `localhost` and 47 ms through `127.0.0.1`. Each question makes two requests (embed, then answer), so the default is now `http://127.0.0.1:11434`. On the 38-question answer set the median per answer fell from 4.3 s to 2.1 s, with identical scores. Building the router (which counts how the corpus capitalizes each word) also no longer holds the whole corpus as one word list: peak memory fell from about 300 MB to 64 MB.
+
+## Names in the question
+
+The router already found names (releases, songs, people, aliases) for credit questions; retrieval ignored them. Three changes, measured in this order:
+
+**1. Entity steering.** Besides the usual search, retrieval searches inside each named article (up to four) for its two best chunks, ranks everything by distance, and lowers the distance of chunks from named articles by `ENTITY_BONUS`.
+
+| | hit@1 | hit@10 | MRR |
+|---|---|---|---|
+| off | 0.88 | 0.95 | 0.91 |
+| bonus 0 | 0.91 | 0.95 | 0.93 |
+| bonus 0.02 | 0.91 | 0.95 | 0.93 |
+| bonus 0.05 (default) | 0.93 | 0.95 | 0.94 |
+| bonus 0.1 | 0.93 | 0.95 | 0.94 |
+
+Two questions moved to rank 1 (a two-album label question, "Which producers worked on The Blueprint?") and none moved down. The bonus was chosen on this same set, so treat it as tuned. Answer sets, follow-ups and synthesis coverage were unchanged (synthesis "more detail" 0.86 → 0.85, one key point).
+
+**2. Better name detection.** One-word song titles now count when the corpus mostly capitalizes them ("Renegade", "Ether"). A title made only of ordinary words ("The Beat", "Get It"; words of three letters or fewer count as ordinary) counts only when capitalized in the question: "The beat for which track…" no longer matches the M-1 song "The Beat". A matched song adds its album's article to the steering, choosing the release on which the most other named people are artist or guest ("Jay Z … Eminem … Renegade" → *The Blueprint*). Retrieval set: unchanged (0.93); no question in it depends on these rules. The hard answer set went from 0.89 to 0.95: "Which Nas album includes the song 'Ether'?" was declined because no source said it, and is now answered from *Stillmatic*. I wrote the rules after looking at ex15, ex25 and the Renegade example, so the retrieval set is not an independent test of them.
+
+**3. Questions naming only people** (no release or song) now get retrieved text along with the database list: the database can list Dr. Dre's and Eminem's shared credits but not tell what happened at their first session. Credit answers unchanged (0.95). The route-accuracy score drops from 0.95 to 0.90 because "Which albums did Kanye West and Just Blaze both produce on?" is labelled database-only and now also gets retrieval; its answer is still correct.
+
+Still missed: ex15 (the question names only Dr. Dre and Eminem, and the answer is in the *My Name Is* article) and ex25 ("Get it Shawty" is not a title in the corpus, and the router matches the song "Shawty").
