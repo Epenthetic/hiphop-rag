@@ -511,6 +511,23 @@ def test_credits_db_router_and_facts(cfg, monkeypatch):
     assert [s["metadata"]["title"] for s in credits.facts(db, ro)] == ["Test Album One", "Compilation"]
 
 
+def test_credit_rows_listed_track_by_track():
+    from hiphop_rag.credits import _fmt_rows
+    row = lambda lst, n, title, person, role="producer", scope="": {
+        "list_no": lst, "track_num": n, "track_title": title, "person": person,
+        "role": role, "scope": scope}
+    text = _fmt_rows([
+        row(1, 2, "Second", "B"), row(1, 1, "First", "A"),
+        row(None, None, None, "Whole Crew"),
+        row(None, None, None, "Player", "bass", "track 2"),
+        row(2, 7, "First", "Remixer"),            # same song in a deluxe listing
+    ])
+    lines = text.splitlines()
+    assert lines[0] == "Whole release (personnel section, infobox): Whole Crew: producer"
+    assert lines[1] == "Specific parts: Player: bass (track 2)"
+    assert lines[3:] == ['1. "First": A: producer; Remixer: producer', '2. "Second": B: producer']
+
+
 def test_check_answer_scores_correctness_citations_and_refusal():
     from hiphop_rag.evaluate import check_answer
     src = [{"metadata": {"title": "Aquemini", "section": "Production"},

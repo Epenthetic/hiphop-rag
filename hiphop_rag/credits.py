@@ -435,24 +435,38 @@ def _groups(intents: list[str]) -> list[str]:
 
 
 def _fmt_rows(rows) -> str:
-    """One line per person: roles, and the tracks if the credit is per track."""
-    people: dict[str, dict] = {}
-    for r in rows:
-        p = people.setdefault(r["person"], {"roles": [], "tracks": []})
-        if r["role"] not in p["roles"]:
-            p["roles"].append(r["role"])
+    """Release-wide credits first, then one line per track.
+
+    Track by track, not person by person: listed per person, the model had
+    to search each person's track list to say who did a track, and it
+    misattributed tracks (D38)."""
+    whole: dict[str, list] = {}
+    scoped: dict[str, list] = {}
+    # One line per song: a title that repeats in another track listing
+    # (deluxe edition, bonus disc) is merged into its first appearance. Any
+    # marker for "other listing" ("list 3", "second listing", "another
+    # listing") was read by the model as a separate citation number.
+    tracks: dict[str, dict] = {}
+    for r in sorted(rows, key=lambda r: (r["list_no"] or 0, r["track_num"] or 0)):
         if r["track_num"] is not None:
-            t = f'{r["track_num"]}. "{r["track_title"]}"'
-            if t not in p["tracks"]:
-                p["tracks"].append(t)
-        elif r["scope"] and r["scope"] not in p["tracks"]:
-            p["tracks"].append(r["scope"])
+            key = (r["track_title"] or "").lower() or f'{r["list_no"]}:{r["track_num"]}'
+            t = tracks.setdefault(key, {"num": r["track_num"], "title": r["track_title"],
+                                        "order": len(tracks), "people": {}})
+            t["people"].setdefault(r["person"], []).append(r["role"])
+        elif r["scope"]:
+            scoped.setdefault(r["person"], []).append(f'{r["role"]} ({r["scope"]})')
+        else:
+            whole.setdefault(r["person"], []).append(r["role"])
+    fmt = lambda d: "; ".join(f"{p}: {', '.join(dict.fromkeys(rs))}" for p, rs in d.items())
     lines = []
-    for name, p in people.items():
-        line = f"- {name}: {', '.join(p['roles'])}"
-        if p["tracks"]:
-            line += f" (tracks: {'; '.join(p['tracks'][:12])}{' ...' if len(p['tracks']) > 12 else ''})"
-        lines.append(line)
+    if whole:
+        lines.append("Whole release (personnel section, infobox): " + fmt(whole))
+    if scoped:
+        lines.append("Specific parts: " + fmt(scoped))
+    if tracks:
+        lines.append("Track by track:")
+        for t in sorted(tracks.values(), key=lambda t: t["order"]):
+            lines.append(f'{t["num"]}. "{t["title"]}": {fmt(t["people"])}')
     return "\n".join(lines)
 
 
