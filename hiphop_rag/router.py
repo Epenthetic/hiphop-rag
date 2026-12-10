@@ -36,6 +36,7 @@ INTENTS = [
     ("vocals", r"featur|guest|appears? on|rapped on|verse on"),
     ("any", r"\bcredits?\b|personnel|who worked on|contribut"),
 ]
+ORDINARY_SHARE = 0.15
 STORY = r"\bhow\b|\bwhy\b|story|background|describe|what happened|explain"
 GENERIC_TRACKS = {"intro", "outro", "skit", "interlude", "untitled", "hidden track", "bonus track"}
 
@@ -78,9 +79,13 @@ class Router:
             self.entities[key] = (kind, value)
             # "the beat", "changes": ordinary words; only a capitalized
             # "The Beat" in the question is taken as the title
-            # (words of three letters or fewer count as ordinary: in a corpus
-            # full of titles, even "get" is capitalized more often than not)
-            if all(len(w) <= 3 or (c := cases.get(w)) is None or c[0] >= c[1] for w in key.split()):
+            # A word is ordinary if the corpus writes it in lowercase at least
+            # ORDINARY_SHARE of the time, or it has three letters or fewer. In
+            # a corpus full of titles, "water", "your" or "get" are capitalized
+            # most of the time; names are lowercase in 0-11% of uses
+            # ("Blueprint" 8%, "Encore" 11%; "water" 19%, "your" 33%).
+            if all(len(w) <= 3 or (c := cases.get(w)) is None or c[0] >= ORDINARY_SHARE * (c[0] + c[1])
+                   for w in key.split()):
                 self.needs_caps.add(key)
             if page:
                 self.page_of[key] = page
