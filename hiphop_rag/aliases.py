@@ -30,14 +30,21 @@ def norm(text: str) -> str:
     return " ".join(tokenize(text))
 
 
-def case_counts(corpus: str) -> dict[str, list[int]]:
-    """{word: [lowercase uses, capitalized uses]} in one pass over the corpus.
-    "baby" or "game" are mostly lowercase (ordinary words); "Diddy" or
-    "Ludacris" never are."""
+WORD = re.compile(r"[A-Za-z0-9']+")
+
+
+def case_counts(corpus) -> dict[str, list[int]]:
+    """{word: [lowercase uses, capitalized uses]} in one pass over the corpus
+    (a string, or an iterable of strings such as one per article). "baby" or
+    "game" are mostly lowercase (ordinary words); "Diddy" or "Ludacris" never
+    are. finditer, not findall: a list of every word in the corpus peaked at
+    ~300 MB (D40)."""
     counts: dict[str, list[int]] = {}
-    for w in re.findall(r"[A-Za-z0-9']+", corpus):
-        c = counts.setdefault(w.lower().replace("'", ""), [0, 0])
-        c[0 if w[0].islower() else 1] += 1
+    for text in [corpus] if isinstance(corpus, str) else corpus:
+        for m in WORD.finditer(text):
+            w = m.group()
+            c = counts.setdefault(w.lower().replace("'", ""), [0, 0])
+            c[0 if w[0].islower() else 1] += 1
     return counts
 
 

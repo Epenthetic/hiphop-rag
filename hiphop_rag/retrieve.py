@@ -21,7 +21,7 @@ class Retriever:
         self.mode = mode or cfg.retriever
         if self.mode not in MODES:
             raise SystemExit(f"Unknown retriever '{self.mode}', expected one of {MODES}")
-        self._store = self._embedder = self._bm25 = None
+        self._store = self._embedder = self._bm25 = self._router = None
         self.alias_table = None
         if cfg.aliases:
             from . import aliases
@@ -52,13 +52,47 @@ class Retriever:
             self._bm25 = bm25.load(self.cfg)
         return self._bm25
 
+    @property
+    def router(self):
+        if self._router is None:
+            from .router import get_router
+            self._router = get_router(self.cfg)
+        return self._router
+
     def search(self, question: str, k: int, where: dict | None = None) -> list[dict]:
+        original = question
         question = self.rewrite(question)
         if not self.cfg.rerank:
-            return self.first_stage(question, k, where)
-        from .rerank import rerank
-        hits = self.first_stage(question, max(k, self.cfg.rerank_depth), where)
-        return rerank(self.cfg, question, hits)[:k]
+            hits = self.first_stage(question, k, where)
+        else:
+            from .rerank import rerank
+            hits = self.first_stage(question, max(k, self.cfg.rerank_depth), where)
+            hits = rerank(self.cfg, question, hits)[:k]
+        if self.cfg.entity_steer and where is None and self.mode == "vector":
+            hits = self.steer(original, question, hits, k)
+        return hits
+
+    def steer(self, original: str, question: str, hits: list[dict], k: int,
+              per_page: int = 2, max_pages: int = 4) -> list[dict]:
+        """Add the best chunks from the articles of names found in the question.
+
+        A vector search over the whole corpus ranks chunks by topic: "Jay-Z
+        and Eminem on Renegade" brings back both career overviews, while the
+        passage about the song may rank lower than k. Searching inside each
+        named article separately gives its best chunks a place in the pool;
+        all candidates are then ranked by distance, minus ENTITY_BONUS for
+        chunks from a named article."""
+        pages = self.router.route(original).pages[:max_pages]
+        if not pages:
+            return hits
+        vec = self.embedder.embed_query(question)
+        pool = {h["id"]: h for h in hits}
+        for page in pages:
+            for h in self.store.search(vec, per_page, {"title": page}):
+                pool.setdefault(h["id"], h)
+        named = set(pages)
+        score = lambda h: h["distance"] - (self.cfg.entity_bonus if h["metadata"].get("title") in named else 0)
+        return sorted(pool.values(), key=score)[:k]
 
     def first_stage(self, question: str, k: int, where: dict | None = None) -> list[dict]:
         if self.mode == "vector":

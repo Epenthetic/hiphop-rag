@@ -47,6 +47,7 @@ class Route:
     releases: list[str] = field(default_factory=list)   # release page titles
     tracks: list[str] = field(default_factory=list)     # track titles (any release)
     people: list[str] = field(default_factory=list)
+    pages: list[str] = field(default_factory=list)      # article titles of matched releases/people
 
 
 class Router:
@@ -55,10 +56,11 @@ class Router:
         import json
         with cfg.pages_path.open(encoding="utf-8") as f:
             pages = [json.loads(line) for line in f if line.strip()]
-        cases = case_counts("\n".join(p["text"] for p in pages))
+        cases = case_counts(p["text"] for p in pages)
         self.entities: dict[str, tuple[str, str]] = {}   # norm text -> (kind, value)
+        self.page_of: dict[str, str] = {}                # norm text -> article title, if it has one
 
-        def add(text: str, kind: str, value: str) -> None:
+        def add(text: str, kind: str, value: str, page: str | None = None) -> None:
             key = norm(text)
             if not key or key in self.entities:
                 return
@@ -67,18 +69,20 @@ class Router:
                 if len(key) < 4 or not c or c[0] >= c[1]:
                     return                         # ordinary word or too short
             self.entities[key] = (kind, value)
+            if page:
+                self.page_of[key] = page
 
         # Releases first: an album title wins over a track or person of the same name
         for (title,) in self.db.execute("SELECT title FROM releases"):
-            add(display_name(title), "release", title)
+            add(display_name(title), "release", title, title)
         for p in pages:
             if p.get("page_type") in ("artist", "producer"):
-                add(display_name(p["title"]), "person", display_name(p["title"]))
+                add(display_name(p["title"]), "person", display_name(p["title"]), p["title"])
         if cfg.aliases_path.exists():
             for line in cfg.aliases_path.open(encoding="utf-8"):
                 r = json.loads(line)
                 if r["title"] in {p["title"] for p in pages if p.get("page_type") in ("artist", "producer")}:
-                    add(r["alias"], "person", display_name(r["title"]))
+                    add(r["alias"], "person", display_name(r["title"]), r["title"])
         for (person,) in self.db.execute(
                 "SELECT person FROM credits WHERE person LIKE '% %' GROUP BY person "
                 "HAVING COUNT(DISTINCT release) >= 3"):
@@ -103,7 +107,23 @@ class Router:
                 bucket = {"release": r.releases, "track": r.tracks, "person": r.people}[kind]
                 if value not in bucket:
                     bucket.append(value)
+                page = self.page_of.get(key)
+                if page and page not in r.pages:
+                    r.pages.append(page)
                 text = text.replace(f" {key} ", " | ")
         if intents and (r.releases or r.tracks or r.people):
             r.route = "both" if re.search(STORY, q) else "sql"
         return r
+
+
+_shared: dict[tuple, Router] = {}
+
+
+def get_router(cfg: Config) -> Router:
+    """One Router per corpus and credits database in this process. Building
+    one reads the whole corpus (~3 s and several hundred MB while counting
+    capitalization), so the retriever and the answer pipeline share it."""
+    key = (str(cfg.pages_path), str(cfg.credits_path), str(cfg.aliases_path))
+    if key not in _shared:
+        _shared[key] = Router(cfg)
+    return _shared[key]

@@ -78,8 +78,8 @@ def gather(cfg: Config, question: str, k: int | None = None,
     if not cfg.router:
         return "rag", search(k)
     from . import credits
-    from .router import Router
-    router = router or Router(cfg)
+    from .router import get_router
+    router = router or get_router(cfg)
     r = router.route(question)
     facts = credits.facts(credits.connect(cfg), r) if r.route != "rag" else []
     facts = [f for f in facts if f["id"] not in exclude]

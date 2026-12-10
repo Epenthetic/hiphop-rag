@@ -120,8 +120,8 @@ def run_context(cfg: Config, questions_path: Path, label: str = "") -> dict:
     retriever = Retriever(cfg)
     router = None
     if cfg.router:
-        from .router import Router
-        router = Router(cfg)
+        from .router import get_router
+        router = get_router(cfg)
     hits, routes_ok, details = 0, 0, []
     for q in questions:
         route, sources = gather(cfg, q["question"], cfg.top_k, retriever, router)
@@ -214,8 +214,8 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
     retriever = Retriever(cfg)
     router = None
     if cfg.router:
-        from .router import Router
-        router = Router(cfg)
+        from .router import get_router
+        router = get_router(cfg)
     details = []
     try:
         for q in questions:
@@ -365,8 +365,8 @@ def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
     retriever = Retriever(cfg)
     router = None
     if cfg.router:
-        from .router import Router
-        router = Router(cfg)
+        from .router import get_router
+        router = get_router(cfg)
 
     def hit(sources: list[dict], q: dict) -> bool:
         titles = {s["metadata"]["title"] for s in sources}

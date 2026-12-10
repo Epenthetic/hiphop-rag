@@ -108,8 +108,8 @@ def make_handler(cfg: Config):
     retriever = Retriever(cfg)
     router = None
     if cfg.router:
-        from .router import Router
-        router = Router(cfg)
+        from .router import get_router
+        router = get_router(cfg)
     files = {path: ((HERE / name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
     limiter = web_lookup.RateLimiter(cfg.web_hourly_limit)
 

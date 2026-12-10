@@ -19,8 +19,10 @@ class Config:
     results_dir: Path = Path(_env("RESULTS_DIR", str(ROOT / "eval" / "results")))
     collection: str = _env("COLLECTION", "hiphop")
 
-    # Ollama
-    ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
+    # Ollama. 127.0.0.1, not "localhost": on Windows, "localhost" tries IPv6
+    # (::1) first, where Ollama doesn't listen, and each request waited ~2 s
+    # for the fallback to IPv4 (D40).
+    ollama_url: str = _env("OLLAMA_URL", "http://127.0.0.1:11434")
     embed_model: str = _env("EMBED_MODEL", "nomic-embed-text")
     chat_model: str = _env("CHAT_MODEL", "qwen3.5:9b")
     # Context window for generation. Ollama's default (4096) is too small for
@@ -64,6 +66,10 @@ class Config:
     rerank: bool = _env("RERANK", "0") == "1"
     # Send credit questions to the credits database (router.py)
     router: bool = _env("ROUTER", "1") == "1"
+    # Also search inside the articles of names the router finds in the
+    # question (retrieve.py); ENTITY_BONUS lowers their chunks' distance
+    entity_steer: bool = _env("ENTITY_STEER", "0") == "1"
+    entity_bonus: float = float(_env("ENTITY_BONUS", "0"))
     rerank_depth: int = int(_env("RERANK_DEPTH", "30"))
     rerank_repo: str = _env("RERANK_REPO", "Xenova/bge-reranker-base")
     rerank_file: str = _env("RERANK_FILE", "onnx/model_int8.onnx")
@@ -115,6 +121,8 @@ class Config:
             "aliases": self.aliases,
             "rerank": self.rerank,
             "router": self.router,
+            "entity_steer": self.entity_steer,
+            "entity_bonus": self.entity_bonus if self.entity_steer else None,
             "rerank_depth": self.rerank_depth,
             "rerank_model": f"{self.rerank_repo}/{self.rerank_file}" if self.rerank else None,
             "top_k": self.top_k,

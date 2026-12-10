@@ -85,7 +85,7 @@ The server uses only the standard library and listens on localhost. It rejects f
 
 Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: `CHAT_MODEL`, `TOP_K`, `RETRIEVER=vector|bm25|hybrid`, `ALIASES`, `RERANK`, `ROUTER`, `NEIGHBORS`, `COLLECTION`. If you change `EMBED_MODEL`, use a new `COLLECTION`: the index refuses queries from a different embedder.
 
-On an 8 GB GPU, the 9B model with an 8k context runs mostly on the GPU, at about 5–8 s per answer. Eval runs unload the model when they finish. Otherwise free the VRAM with `ollama stop qwen3.5:9b`.
+On an 8 GB GPU, the 9B model with an 8k context runs mostly on the GPU. On the 38-question answer set the median is 2.1 s per answer (search about 0.1 s of it); explanations take longer, and the first question after a start also loads the model. Eval runs unload the model when they finish. Otherwise free the VRAM with `ollama stop qwen3.5:9b`.
 
 ## Optional web lookup
 
