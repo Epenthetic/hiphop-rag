@@ -6,8 +6,8 @@
 {"id": "ex06", "question": "How did Madlib and MF Doom end up working on Madvillainy?", "expected": ["Madvillainy"]}
 {"id": "ex07", "question": "What caused the delays before Clipse released Hell Hath No Fury?", "expected": ["Hell Hath No Fury (Clipse album)"]}
 {"id": "ex08", "question": "Where did crunk originate?", "expected": ["Crunk", "Southern hip-hop"]}
-{"id": "ex09", "question": "What was Chris Brown's first hit single?", "expected": ["Chris Brown"], "answer": "Run It!"}
-{"id": "ex10", "question": "Who sang the song, 'Because I got high?'", "expected": ["Afroman", "Because I Got High (album)"], "answer": "Afroman"}
+{"id": "ex09", "question": "What was Chris Brown's first hit single?", "expected": ["Chris Brown", "Run It!", "Chris Brown (album)"], "answer": "Run It!"}
+{"id": "ex10", "question": "Who sang the song, 'Because I got high?'", "expected": ["Afroman", "Because I Got High (album)", "Because I Got High"], "answer": "Afroman"}
 {"id": "ex11", "question": "Which rapper is the son of another popular rapper had there own show on Nickelodeon", "expected": ["Romeo Miller", "Master P"], "answer": "Lil' Romeo (Romeo Miller), son of Master P; the show was Romeo! (2002)"}
 {"id": "ex14", "question": "Which song, performed by D4l is an eponymously well-known candy", "expected": ["Laffy Taffy (song)", "D4L", "Down for Life (album)", "Dem Franchize Boyz", "Shawty Lo"], "answer": "Laffy Taffy"}
 {"id": "ex15", "question": "The beat for which track, made by Dr Dre was first played for Eminem during there first studio meeting", "expected": ["My Name Is"], "answer": "My Name Is"}
@@ -20,7 +20,7 @@
 {"id": "ex22", "question": "Who produced 'Frontin'", "expected": ["Frontin'", "Pharrell Williams", "Clones (album)"], "answer": "The Neptunes (Pharrell Williams and Chad Hugo); Pharrell's 2003 debut single, featuring Jay-Z"}
 {"id": "ex23", "question": "Which label signed soulja boy'", "expected": ["Soulja Boy", "Crank That (Soulja Boy)", "Souljaboytellem.com", "Yahhh!", "ISouljaBoyTellem"], "answer": "Collipark Music, an imprint of Interscope Records"}
 {"id": "ex24", "question": "When did Ciara release her first single", "expected": ["Ciara"], "answer": "\"Goodies\" featuring Petey Pablo, June 8, 2004"}
-{"id": "ex25", "question": "Get it Shawty and Southside", "expected": ["Lloyd (singer)", "Murder Inc. Records"], "answer": "Lloyd"}
+{"id": "ex25", "question": "Get it Shawty and Southside", "expected": ["Lloyd (singer)", "Murder Inc. Records", "Get It Shawty", "Southside (Lloyd album)"], "answer": "Lloyd"}
 {"id": "ex26", "question": "Oh Boy", "expected": ["Oh Boy (Cam'ron song)", "Cam'ron", "Come Home with Me", "Juelz Santana", "Hey Ma (Cam'ron song)", "The Source Presents: Hip Hop Hits, Vol. 6", "The Diplomats"], "answer": "Cam'ron featuring Juelz Santana (2002)"}
 {"id": "cl27", "category": "alias", "question": "What was Yasiin Bey's first solo album?", "expected": ["Black on Both Sides", "Yasiin Bey", "The Ecstatic"], "answer": "Black on Both Sides (1999)"}
 {"id": "cl28", "category": "alias", "question": "What was Jay Dee's debut solo album?", "expected": ["Welcome 2 Detroit", "J Dilla", "Donuts (album)"], "answer": "Welcome 2 Detroit (2001)"}

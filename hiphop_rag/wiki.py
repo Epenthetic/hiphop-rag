@@ -65,6 +65,17 @@ class Wiki:
                 out.extend(link["title"] for link in page.get("links", []))
         return resolved, out, revid
 
+    def members(self, category: str) -> tuple[list[str], list[str]]:
+        """A category's articles and subcategories: (pages, subcategories).
+        A category that doesn't exist gives ([], [])."""
+        pages, subcats = [], []
+        for data in self._query_all({"list": "categorymembers", "cmtitle": category,
+                                     "cmtype": "page|subcat", "cmnamespace": "0|14",
+                                     "cmlimit": "max"}):
+            for m in data["query"]["categorymembers"]:
+                (subcats if m["ns"] == 14 else pages).append(m["title"])
+        return pages, subcats
+
     def categories(self, titles: list[str]
                    ) -> tuple[dict[str, list[str]], dict[str, str], dict[str, int]]:
         """Visible categories for each title, keyed by the resolved title.

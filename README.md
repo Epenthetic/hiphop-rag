@@ -8,11 +8,11 @@ Every default was chosen by measuring it on hand-written question sets ([docs/ev
 
 | Measure | Result |
 |---|---|
-| Retrieval, 43 questions: right article ranked first / in the top 10 | 0.93 / 0.95 (MRR 0.94) |
+| Retrieval, 43 questions: right article ranked first / in the top 10 | 0.95 / 0.98 (MRR 0.96) |
 | Credit questions, 20: answer reaches the model, retrieval only → with the router | 0.60 → 0.95 |
 | Short answers, 69, read by hand on 2026-12-08: correct (qwen3.5:9b) | 63 of 69 |
 | Unanswerable questions declined | 8 of 8 |
-| "Why/how" questions, 14: key points covered, first answer → with "more detail" | 0.72 → 0.86 |
+| "Why/how" questions, 14: key points covered, first answer → with "more detail" | 0.74 → 0.87 |
 | Follow-ups, 14: right article reaches the model | 0.93 |
 
 The sets are small, so one question is 1.4–7 points. Hybrid BM25 retrieval and a cross-encoder reranker are built and measured, but they did not beat the default, so they are off.
@@ -25,7 +25,7 @@ Wikipedia ──ingest──> pages ──chunk──> chunks ──index──>
 question ──router──> database rows and/or nearest chunks ──> numbered sources ──> local LLM ──> answer with [n] citations
 ```
 
-- **ingest**: articles linked from the "*year* in hip hop music" pages plus `data/seeds.txt`, kept if their Wikipedia categories mark an album, song, artist, producer or label. Pages are cached with their revision id, and `--refresh` refetches only changed pages.
+- **ingest**: articles linked from the "*year* in hip hop music" pages plus `data/seeds.txt`, kept if their Wikipedia categories mark an album, song, artist, producer or label. A second hop reads each kept artist's "*artist* songs" and "*artist* albums" categories and adds the 1997–2009 records whose infobox genre is hip-hop or R&B, since the year pages skip many hits ("Get It Shawty"). Pages are cached with their revision id, and `--refresh` refetches only changed pages.
 - **aliases**: Wikipedia redirects ("Jay Dee" → J Dilla). A query containing an alias also searches the article name.
 - **credits**: track listings, personnel lists and infoboxes parsed from wikitext into SQLite. The plain-text extracts lose about half of these.
 - **chunk**: splits on section headings, then into ~300-word chunks with 50 words of overlap. Each chunk is embedded as "Title > Section" plus its text.
@@ -85,7 +85,7 @@ The web UI shows each answer with linked citations, the route taken and the retr
 
 The server uses only the standard library and listens on localhost. It rejects foreign Host headers, renders all text with `textContent` under a strict Content-Security-Policy, and keeps no state between requests.
 
-Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: `CHAT_MODEL`, `TOP_K`, `RETRIEVER=vector|bm25|hybrid`, `ALIASES`, `RERANK`, `ROUTER`, `ENTITY_STEER`, `ENTITY_BONUS`, `GATE_DISTANCE`, `NEIGHBORS`, `COLLECTION`. If you change `EMBED_MODEL`, use a new `COLLECTION`: the index refuses queries from a different embedder.
+Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: `CHAT_MODEL`, `TOP_K`, `RETRIEVER=vector|bm25|hybrid`, `ALIASES`, `RERANK`, `ROUTER`, `ENTITY_STEER`, `ENTITY_BONUS`, `GATE_DISTANCE`, `SECOND_HOP`, `NEIGHBORS`, `COLLECTION`. If you change `EMBED_MODEL`, use a new `COLLECTION`: the index refuses queries from a different embedder.
 
 On an 8 GB GPU, the 9B model with an 8k context runs mostly on the GPU. On the 38-question answer set the median is 2.1 s per answer (search about 0.1 s of it); explanations take longer, and the first question after a start also loads the model. Eval runs unload the model when they finish. Otherwise free the VRAM with `ollama stop qwen3.5:9b`.
 

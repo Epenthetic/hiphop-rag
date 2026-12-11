@@ -18,6 +18,7 @@ from .bm25 import tokenize
 from .config import Config
 
 PEOPLE = {"artist", "producer", "label"}
+ORDINARY_SHARE = 0.15  # the router's rule for ordinary words (router.py)
 MIN_CHARS = 4  # "Ye", "Hov", "Dre": too short to match safely
 
 
@@ -48,14 +49,41 @@ def case_counts(corpus) -> dict[str, list[int]]:
     return counts
 
 
+def phrase_counts(corpus, phrases: set[str]) -> dict[str, list[int]]:
+    """{phrase: [all-lowercase uses, other uses]} for the multi-word phrases
+    given, matched on WORD tokens. Only phrases whose words are each ordinary
+    somewhere in the corpus are counted, to keep the n-gram scan small."""
+    cases = case_counts(corpus)
+    wanted = {tuple(p.split()) for p in phrases if " " in p
+              and all((c := cases.get(w)) and c[0] for w in p.split())}
+    sizes = {len(p) for p in wanted}
+    counts: dict[str, list[int]] = {}
+    for text in [corpus] if isinstance(corpus, str) else corpus:
+        toks = [m.group() for m in WORD.finditer(text)]
+        low = [t.lower().replace("'", "") for t in toks]
+        for n in sizes:
+            for i in range(len(low) - n + 1):
+                if (key := tuple(low[i:i + n])) in wanted:
+                    lower = all(t[0].islower() for t in toks[i:i + n])
+                    counts.setdefault(" ".join(key), [0, 0])[0 if lower else 1] += 1
+    return counts
+
+
 def select(redirects: dict[str, list[str]], titles: set[str], corpus: str
            ) -> tuple[dict[str, str], Counter]:
     """{normalized alias: article title}, plus counts of why aliases were
     dropped. Rules, in order:
       same     the alias is the article's own name, re-spelled
       short    fewer than MIN_CHARS letters and digits
-      title    the alias is itself an article in the corpus (another page)
+      title    the alias is itself an article in the corpus (another page
+               whose title has no parenthetical disambiguator)
       word     a one-word alias that the corpus mostly uses as a lowercase word
+      phrase   a longer alias that the corpus writes in lowercase, as a
+               whole phrase, in at least ORDINARY_SHARE of its uses (R.
+               Kelly's "It On" fired on "what album was it on?"; "Organized
+               Noise" and "Large Pro" stay). The expansion runs on lowercased
+               text, so capitals can't vouch for it the way they do in
+               router.py.
       ambiguous  a one-word alias from a disambiguated redirect ("Drop (Ying
                Yang Twins song)"): Wikipedia itself marks the bare word as
                ambiguous. Title case in song names defeats the "word" check.
@@ -64,7 +92,10 @@ def select(redirects: dict[str, list[str]], titles: set[str], corpus: str
     dropped: Counter = Counter()
     found: dict[str, set[str]] = {}
     cases = case_counts(corpus)
-    norm_titles = {norm(display_name(t)) for t in titles}
+    phrases = phrase_counts(corpus, {norm(display_name(s)) for v in redirects.values() for s in v})
+    # Only titles without a disambiguator: "Diddy (song)" doesn't own the
+    # bare name, and dropping "Diddy" -> Sean Combs for it was a loss (D44).
+    norm_titles = {norm(t) for t in titles if display_name(t) == t}
     for title, sources in redirects.items():
         own = norm(display_name(title))
         for src in sources:
@@ -77,6 +108,8 @@ def select(redirects: dict[str, list[str]], titles: set[str], corpus: str
                 dropped["title"] += 1
             elif " " not in alias and (c := cases.get(alias)) and c[0] >= c[1]:
                 dropped["word"] += 1
+            elif " " in alias and (c := phrases.get(alias)) and c[0] >= ORDINARY_SHARE * sum(c):
+                dropped["phrase"] += 1
             elif " " not in alias and src != display_name(src):
                 dropped["ambiguous"] += 1
             else:
@@ -107,7 +140,7 @@ def build(cfg: Config, wiki=None, refresh: bool = False) -> None:
         redirects = wiki.redirects(people)
         raw.write_text(json.dumps(redirects, ensure_ascii=False), encoding="utf-8")
         requests = wiki.requests
-    corpus = "\n".join(p["text"] for p in pages)
+    corpus = [p["text"] for p in pages]
     table, dropped = select(redirects, {p["title"] for p in pages}, corpus)
     with cfg.aliases_path.open("w", encoding="utf-8") as f:
         for alias, title in sorted(table.items()):

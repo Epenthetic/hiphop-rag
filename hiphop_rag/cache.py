@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS wikitext (
     text       TEXT,
     fetched_at TEXT
 );
+-- Category listings (JSON lists), for the second ingest hop.
+CREATE TABLE IF NOT EXISTS members (
+    category   TEXT PRIMARY KEY,
+    pages      TEXT,
+    subcats    TEXT,
+    fetched_at TEXT
+);
 -- Requested title -> resolved title. dst NULL marks a missing page, so it
 -- isn't asked for again.
 CREATE TABLE IF NOT EXISTS titles (
@@ -167,6 +174,38 @@ class CachedWiki:
             result.update(cats)
             resolved.update({t: d for t, d in res.items() if d in cats})
         return result, resolved
+
+    def members(self, category: str) -> tuple[list[str], list[str]]:
+        """Category listing. Listings have no revision id, so --refresh
+        refetches every one it is asked for."""
+        row = self.cache.db.execute("SELECT pages, subcats FROM members WHERE category = ?",
+                                    (category,)).fetchone()
+        if row and not (self.refresh and category not in self._checked):
+            return json.loads(row[0]), json.loads(row[1])
+        pages, subcats = self.wiki.members(category)
+        self._checked.add(category)
+        with self.cache.db:
+            self.cache.db.execute("INSERT OR REPLACE INTO members VALUES (?, ?, ?, ?)",
+                                  (category, json.dumps(pages), json.dumps(subcats), _now()))
+        return pages, subcats
+
+    def wikitext(self, titles: list[str]) -> dict[str, str]:
+        """Article source per resolved title, from the table credits.py also
+        reads, so pages checked here aren't downloaded again there."""
+        have = {}
+        for i in range(0, len(titles), 500):
+            part = titles[i:i + 500]
+            have.update(self.cache.db.execute(
+                f"SELECT title, text FROM wikitext WHERE title IN ({','.join('?' * len(part))})",
+                part).fetchall())
+        todo = [t for t in titles if t not in have]
+        if todo:
+            got = self.wiki.wikitext(todo)
+            with self.cache.db:
+                self.cache.db.executemany("INSERT OR REPLACE INTO wikitext VALUES (?, ?, ?, ?)",
+                                          [(t, r, x, _now()) for t, (r, x) in got.items()])
+            have.update({t: x for t, (_, x) in got.items()})
+        return {t: have[t] for t in titles if t in have}
 
     def extract(self, title: str) -> dict | None:
         """title should already be resolved (it comes from categories())."""

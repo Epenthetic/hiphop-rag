@@ -45,6 +45,9 @@ class Config:
     # Corpus scope
     first_year: int = int(_env("FIRST_YEAR", "1997"))
     last_year: int = int(_env("LAST_YEAR", "2009"))
+    # Also add songs and albums filed under the kept artists' categories
+    # that no year page links (ingest.second_hop, D44)
+    second_hop: bool = _env("SECOND_HOP", "1") == "1"
 
     # Chunking (in words, not tokens; ~0.75 words per token for English)
     chunk_words: int = int(_env("CHUNK_WORDS", "300"))

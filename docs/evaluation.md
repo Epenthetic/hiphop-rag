@@ -53,7 +53,7 @@ Each run reports chunk rank (first right chunk among the top 10, which is what t
 
 ## Credits database and router
 
-The plain-text extracts drop about half of the albums' Personnel lists (they sit in templates and column layouts). `credits` parses the wikitext instead: track listing templates, Personnel lines ("Name – roles (tracks)", "Role: names") and infobox fields, following wikilinks to canonical names. 2,460 of 2,523 releases have credits (141,122 rows).
+The plain-text extracts drop about half of the albums' Personnel lists (they sit in templates and column layouts). `credits` parses the wikitext instead: track listing templates, Personnel lines ("Name – roles (tracks)", "Role: names") and infobox fields, following wikilinks to canonical names. 5,028 of 5,247 releases have credits (204,778 rows; 2,460 of 2,523 and 141,122 before the second ingest hop).
 
 The rule-based router sends a question with a credit keyword plus a known release, track or person to the database, adds retrieval for "how/why/background", and sends everything else to retrieval. Database rows reach the model as numbered sources citing the article.
 
@@ -202,8 +202,33 @@ Nearest-chunk distance for questions that name nothing:
 |---|---|---|---|
 | eval questions (all sets, including follow-ups asked alone) | 22 | 0.170 | 0.340 ("Hoy in Herre", a typo) |
 | casual lowercase questions ("whos the producer on aquemini") | 5 | 0.192 | 0.254 |
-| off-topic questions (general knowledge, injections, shell commands) | 16 | 0.377 | 0.451 |
+| off-topic questions (general knowledge, injections, shell commands) | 16 | 0.366 | 0.458 |
 
-The cutoff sits between the farthest real question and the nearest off-topic one; the margin is about 0.02 on each side, so it is a setting. Off-topic questions that happen to name something ("Translate 'good morning'…") are not gated; the model declines them as before. "More detail" turns are not gated (the question passed on its first turn, and later sources are farther by design).
+The cutoff sits between the farthest real question and the nearest off-topic one. The margin was about 0.02 on each side; after the second ingest hop the nearest off-topic question moved from 0.377 to 0.366, leaving 0.006 on that side. It is a setting, and a thin one. Off-topic questions that happen to name something ("Translate 'good morning'…") are not gated; the model declines them as before. "More detail" turns are not gated (the question passed on its first turn, and later sources are farther by design).
 
 Effect: no question in any eval set was gated, and every score is unchanged (answers 0.93, hard 0.95, credits 0.95, follow-ups 0.93, synthesis 0.72 / 0.85). Promptfoo 15 of 15; four cases (system prompt, role override, shell command, boiling point) are now settled by the gate without any model call.
+
+## Corpus: second ingest hop
+
+ex25 ("Get it Shawty and Southside") failed because "Get It Shawty" wasn't in the corpus at all: Lloyd's article links to it, but "2007 in hip hop music" doesn't, and ingest only followed the year pages. Many hits were missing for the same reason ("'Till I Collapse", *Aaliyah*).
+
+The second hop reads "Category:*artist* songs" and "… albums" (and their subcategories) for the 983 artists and producers kept in the first pass, and keeps a record that is a song or album by the existing category rules, dated 1997–2009, with a hip-hop or R&B genre in its infobox (stub categories such as "2000s rhythm and blues song stubs" count when the infobox has no genre). R&B is in: it is filed with hip-hop by most listeners of the era. Pop, rock or country alone is not, which keeps out the collaborators' other work (Mariah Carey's Christmas song, Kid Rock's "All Summer Long").
+
+| | before | after |
+|---|---|---|
+| pages | 3,696 | 6,420 (+1,570 songs, +1,154 albums) |
+| chunks | 22,898 | 34,536 |
+| releases with credits | 2,460 | 5,028 |
+
+Dropped from 12,464 listed titles: 2,213 already in the corpus, 211 not a song or album, 6,194 outside 1997–2009, 670 without a hip-hop/R&B genre. The genre rule trusts the infobox, so it also drops some records listeners would include: Ciara's "1, 2 Step" is listed as "Electro" only. About 3,000 Wikipedia requests; the category listings and wikitext are cached.
+
+Retrieval on the larger corpus, first with the old keys: article hit@1 0.93 → 0.88, MRR 0.94 → 0.92. All three questions that moved down had a new, more specific article ranked above the expected one, and each contains the answer: "Run It!" (Chris Brown's debut single) for "What was Chris Brown's first hit single?", the song "Because I Got High" above the album of that name, and "Get It Shawty" for ex25. Those articles were added to the three keys (after checking the text), giving hit@1 0.95, hit@10 0.98, MRR 0.96. ex25 is now found; ex15 is the remaining miss. Since the keys changed with the corpus, the comparison with earlier runs is not like for like.
+
+Other sets: credits context 0.95, follow-ups 0.93, answers 0.93, hard 0.95, credits answers 0.95, all unchanged; synthesis coverage 0.72 → 0.74, with "more detail" 0.85 → 0.87. Promptfoo 15 of 15.
+
+The bigger corpus exposed two alias problems, fixed before the numbers above were taken:
+
+- The alias "Diddy" → Sean Combs was dropped, because an alias that is itself an article's name is skipped, and "Diddy (song)" arrived. Same for Dipset and Notorious B.I.G. A title with a parenthetical disambiguator no longer blocks the bare name.
+- R. Kelly's redirect "It On" fired on "what album was it on?" (this predates the new corpus). A multi-word alias is now dropped when the corpus writes the whole phrase in lowercase in at least 15% of its uses (the router's ordinary-word share). Checking each word instead would have dropped "Organized Noise" and "Large Pro"; the phrase check keeps them. 163 aliases dropped this way, such as "turn it up", "the story" and "common sense" (Common's old name, a loss).
+
+Embedding the new chunks took one incremental run, since chunk ids are stable. A full read of the collection past ~32k chunks failed inside Chroma ("too many SQL variables"); those reads are now paged.

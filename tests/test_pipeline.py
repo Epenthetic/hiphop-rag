@@ -864,3 +864,53 @@ def test_steering_adds_chunks_from_named_articles(cfg, monkeypatch):
     ret._router = type("R", (), {"route": lambda self, q: Route("rag", pages=["Named"])})()
     ids = [h["id"] for h in ret.search("question", 2)]
     assert ids == ["n1", "g1"]                 # 0.33 - 0.05 bonus ranks first
+
+
+def test_second_hop_adds_in_era_hiphop_rnb_records_by_corpus_artists():
+    """Records filed under a kept artist's category join the corpus when
+    they are dated in range and the infobox genre is hip-hop/R&B."""
+    class HopWiki:
+        def members(self, cat):
+            return {"Category:Lloyd (singer) songs": (
+                        ["Get It Shawty", "Pop Song", "Old Song", "Already Here"],
+                        ["Category:Lloyd (singer) remixes", "Category:Other songs"]),
+                    "Category:Lloyd (singer) remixes": (["Remix Song"], []),
+                    "Category:Other songs": (["Unrelated"], [])}.get(cat, ([], []))
+
+        def categories(self, titles):
+            cats = {"Get It Shawty": ["2007 singles", "Lloyd (singer) songs"],
+                    "Pop Song": ["2005 singles", "Lloyd (singer) songs"],
+                    "Old Song": ["1994 songs", "Lloyd (singer) songs"],
+                    "Remix Song": ["2008 songs", "2000s hip-hop song stubs"]}
+            return {t: cats[t] for t in titles if t in cats}, {}
+
+        def wikitext(self, titles):
+            src = {"Get It Shawty": "{{Infobox song\n| name = Get It Shawty\n"
+                                    "| genre = [[Contemporary R&B|R&B]]\n}}",
+                   "Pop Song": "{{Infobox song\n| genre = [[Pop music|Pop]]\n}}"}
+            return {t: src[t] for t in titles if t in src}
+
+    plan = ingest.Plan(keep=[("Lloyd (singer)", ["artist"], [], ["American R&B singers"]),
+                             ("Already Here", ["song"], [], ["2004 songs"])],
+                       resolved={}, known_labels=frozenset(), known_artists=frozenset(),
+                       names={})
+    keep, reasons, dropped = ingest.second_hop(HopWiki(), plan, 1997, 2009)
+    assert [k[0] for k in keep] == ["Get It Shawty", "Remix Song"]
+    assert reasons["Get It Shawty"] == ["Lloyd (singer) songs", "genre: R&B"]
+    assert reasons["Remix Song"][1] == "2000s hip-hop song stubs"
+    assert dropped["genre not hip-hop/R&B"] == 1 and dropped["outside the years"] == 1
+    assert dropped["already in corpus"] == 1  # "Unrelated" sits in another artist's subcategory
+
+
+def test_alias_phrase_and_disambiguated_title_rules():
+    from hiphop_rag import aliases
+    redirects = {"R. Kelly": ["It On"], "Organized Noize": ["Organized Noise"],
+                 "Sean Combs": ["Diddy"]}
+    corpus = ["Turn it on now. Was it on time? Put it on. It On was a single.",
+              "Organized Noise produced it. The noise was organized well.",
+              "Sean Combs, known as Diddy, recorded."]
+    table, dropped = aliases.select(redirects, {"R. Kelly", "Organized Noize", "Sean Combs",
+                                                "Diddy (song)"}, corpus)
+    assert "it on" not in table and dropped["phrase"] == 1   # mostly lowercase as a phrase
+    assert table["organized noise"] == "Organized Noize"     # each word ordinary, the phrase isn't
+    assert table["diddy"] == "Sean Combs"                    # "Diddy (song)" doesn't own the name

@@ -349,6 +349,96 @@ def classify_candidates(wiki, candidates: list[str], seeds: list[str]) -> Plan:
     return Plan(keep, resolved, known_labels, known_artists, names)
 
 
+# Second hop: genres that put a record in scope. Read from the infobox's
+# genre field, which is what a reader sees at the top of the article.
+# Listeners file R&B with hip-hop in this era, so it counts ("Get It
+# Shawty": Lloyd, R&B). "rap" also admits rap rock; pop, rock and country
+# alone do not.
+SCOPE_GENRE = re.compile(r"hip[ -]?hop|\brap\b|\br&b\b|rhythm and blues|\bsoul\b|crunk|"
+                         r"g-funk|new jack swing|hyphy|horrorcore|gangsta|\btrap\b|"
+                         r"snap music|bounce music", re.I)
+RELEASE_KINDS = ("songs", "albums")
+
+
+def infobox_genres(wikitext: str) -> str:
+    """The genre field of the song/single/album infobox, as plain text."""
+    from .credits import find_templates, plain, strip_noise, template_params
+    for body in find_templates(strip_noise(wikitext), r"infobox (?:song|single|album)")[:1]:
+        return plain(template_params(body).get("genre", ""))
+    return ""
+
+
+def scope_genre(wikitext: str, categories: list[str]) -> str | None:
+    """Why a record counts as hip-hop/R&B, or None. The infobox genre first;
+    stub categories ("2000s rhythm and blues song stubs") second, for
+    articles whose infobox has no genre."""
+    genres = infobox_genres(wikitext)
+    if SCOPE_GENRE.search(genres):
+        return f"genre: {genres}"
+    for c in categories:
+        if c.endswith(" stubs") and SCOPE_GENRE.search(c):
+            return c
+    return None
+
+
+def second_hop(wiki, plan: Plan, first_year: int, last_year: int) -> tuple[list, dict, dict]:
+    """Songs and albums by the corpus's artists that the year pages don't link.
+
+    The year pages list notable releases, not every hit: "Get It Shawty"
+    (Lloyd, 2007) has its own article but no link from "2007 in hip hop
+    music", so it was never a candidate. Wikipedia files each record under
+    its performer ("Lloyd (singer) songs"), so this reads
+    "Category:<artist> songs" and "... albums" (and their subcategories,
+    one level) for every artist and producer kept in the first pass. A
+    record is kept if it is a song or album by the same category rules,
+    dated first_year..last_year, with a hip-hop/R&B genre (scope_genre).
+    Returns (keep rows, {title: why kept}, counts of what was dropped)."""
+    corpus = {t for t, *_ in plan.keep}
+    performers = [t for t, r, _, _ in plan.keep if r[0] in ("artist", "producer")]
+    via: dict[str, str] = {}  # record title -> the category it was listed in
+    for i, p in enumerate(performers):
+        if i % 200 == 0:
+            print(f"  artist categories: {i}/{len(performers)}", flush=True)
+        for kind in RELEASE_KINDS:
+            cat = f"Category:{p} {kind}"
+            pages, subcats = wiki.members(cat)
+            for t in pages:
+                via.setdefault(t, cat)
+            for sub in subcats:  # "Jay-Z live albums" under "Jay-Z albums"
+                if sub.startswith(f"Category:{p} "):
+                    for t in wiki.members(sub)[0]:
+                        via.setdefault(t, sub)
+    new = [t for t in via if t not in corpus]
+    cats, resolved = wiki.categories(new) if new else ({}, {})
+    dropped = {"already in corpus": len(via) - len(new), "not a song or album": 0,
+               "outside the years": 0, "genre not hip-hop/R&B": 0}
+    dated, seen = [], set()
+    for t in new:
+        dst = resolved.get(t, t)
+        if dst not in cats or dst in corpus or dst in seen:
+            continue
+        seen.add(dst)
+        found = roles(cats[dst])
+        if found not in (["song"], ["album"]):
+            dropped["not a song or album"] += 1
+            continue
+        facts = (song_facts if found == ["song"] else album_facts)(cats[dst])
+        if facts["year"] is None or not first_year <= facts["year"] <= last_year:
+            dropped["outside the years"] += 1
+            continue
+        dated.append((dst, found, via[t]))
+    texts = wiki.wikitext([d[0] for d in dated]) if dated else {}
+    keep, reasons = [], {}
+    for title, found, source in dated:
+        why = scope_genre(texts.get(title, ""), cats[title])
+        if why is None:
+            dropped["genre not hip-hop/R&B"] += 1
+            continue
+        keep.append((title, found, [], cats[title]))
+        reasons[title] = [source.removeprefix("Category:"), why]
+    return keep, reasons, dropped
+
+
 def spread(groups: list[list], n: int) -> list:
     """Pick n items spread evenly over groups and within each group.
 
@@ -408,6 +498,18 @@ def run(cfg: Config, limit: int | None = None, refresh: bool = False) -> None:
         counts[r[0]] = counts.get(r[0], 0) + 1
     print(f"Keeping {len(keep)}: {counts}")
 
+    # 2b. Records by those artists that no year page links (second_hop).
+    reasons: dict[str, list[str]] = {}
+    if cfg.second_hop:
+        extra, reasons, dropped = second_hop(wiki, plan, cfg.first_year, cfg.last_year)
+        kinds = {}
+        for _, r, _, _ in extra:
+            kinds[r[0]] = kinds.get(r[0], 0) + 1
+        print(f"Second hop: adding {len(extra)} {kinds}; dropped {dropped}")
+        keep = keep + extra
+        for title, *_ in extra:
+            group[title] = "second hop"
+
     # 3. Write the corpus. Extracts come from the cache when present, so a
     # re-run only downloads what is new, and pages.jsonl always reflects the
     # current classification rules. --limit N writes a sample spread evenly
@@ -416,6 +518,7 @@ def run(cfg: Config, limit: int | None = None, refresh: bool = False) -> None:
         first_group: dict[str, str] = {}
         for t in candidates:  # a resolved title takes its first source's group
             first_group.setdefault(resolved.get(t, t), group.get(t, "seeds"))
+        first_group.update({t: "second hop" for t in reasons})
         groups: dict[str, list] = {}
         for k in keep:
             groups.setdefault(first_group.get(k[0], "seeds"), []).append(k)
@@ -433,6 +536,8 @@ def run(cfg: Config, limit: int | None = None, refresh: bool = False) -> None:
                       "categories": categories}
             if evidence:
                 record["performer_evidence"] = evidence
+            if title in reasons:  # second hop: the listing and the genre that admitted it
+                record["found_via"] = reasons[title]
             if found[0] == "album":
                 record.update(album_facts(categories, known_labels, known_artists, names))
             elif found[0] == "song":

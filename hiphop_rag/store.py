@@ -31,8 +31,14 @@ class Store:
             self.name, configuration={"hnsw": {"space": "cosine"}},
             metadata={"embedder": self.embedder_name})
 
+    def _all(self, include: list[str], page: int = 5000):
+        """Every record, in pages: one get() over the whole collection fails
+        past ~32k chunks with metadata ("too many SQL variables" in Chroma)."""
+        for offset in range(0, self.col.count(), page):
+            yield self.col.get(include=include, limit=page, offset=offset)
+
     def existing_ids(self) -> set[str]:
-        return set(self.col.get(include=[])["ids"])
+        return {i for res in self._all([]) for i in res["ids"]}
 
     def add(self, chunks: list[dict], vectors: list[list[float]]) -> None:
         self.col.upsert(
@@ -55,7 +61,7 @@ class Store:
         return {i: {"text": d, "metadata": m} for i, d, m in zip(res["ids"], res["documents"], res["metadatas"])}
 
     def titles(self) -> set[str]:
-        return {m["title"] for m in self.col.get(include=["metadatas"])["metadatas"]}
+        return {m["title"] for res in self._all(["metadatas"]) for m in res["metadatas"]}
 
     def count(self) -> int:
         return self.col.count()

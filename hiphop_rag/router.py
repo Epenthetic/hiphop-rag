@@ -20,7 +20,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 
-from .aliases import case_counts, display_name, norm
+from .aliases import ORDINARY_SHARE, case_counts, display_name, norm
 from .config import Config
 
 INSTRUMENT_WORDS = (r"guitar|bass\b|keyboard|drums|piano|\borgan\b|instrument|"
@@ -36,7 +36,6 @@ INTENTS = [
     ("vocals", r"featur|guest|appears? on|rapped on|verse on"),
     ("any", r"\bcredits?\b|personnel|who worked on|contribut"),
 ]
-ORDINARY_SHARE = 0.15
 STORY = r"\bhow\b|\bwhy\b|story|background|describe|what happened|explain"
 GENERIC_TRACKS = {"intro", "outro", "skit", "interlude", "untitled", "hidden track", "bonus track"}
 
