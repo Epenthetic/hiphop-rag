@@ -914,3 +914,35 @@ def test_alias_phrase_and_disambiguated_title_rules():
     assert "it on" not in table and dropped["phrase"] == 1   # mostly lowercase as a phrase
     assert table["organized noise"] == "Organized Noize"     # each word ordinary, the phrase isn't
     assert table["diddy"] == "Sean Combs"                    # "Diddy (song)" doesn't own the name
+
+
+def test_wikidata_questions_keep_only_facts_the_article_states():
+    from hiphop_rag import wikidata
+    pages = [
+        {"title": "Aquemini", "page_type": "album",
+         "text": "Aquemini is the third album by Outkast. It was released in 1998 on LaFace Records."},
+        {"title": "Big Boi", "page_type": "artist",
+         "text": "Antwan Andre Patton, known as Big Boi, is a member of Outkast. "
+                 "He (born February 1, 1975) is a rapper from Savannah."},
+        {"title": "List of Outkast songs", "page_type": "song", "text": "Outkast"},
+    ]
+    data = {"qids": {"Aquemini": "Q1", "Big Boi": "Q2", "List of Outkast songs": "Q9"},
+            "facts": {"Q1": {"P175": ["Q3"], "P577": ["+1998-09-29T00:00:00Z"],
+                             "P264": ["Q4"], "P162": ["Q5"]},
+                      "Q2": {"P19": ["Q6"], "P463": ["Q3"]},
+                      "Q9": {"P175": ["Q3"]}},
+            "labels": {"Q3": ["Outkast", "OutKast"], "Q4": ["LaFace Records", "LaFace"],
+                       "Q5": ["Organized Noize"], "Q6": ["Savannah"]}}
+    qs, dropped = wikidata.generate(pages, data, n=10, seed=1)
+    by_id = {q["id"]: q for q in qs}
+    # One question per subject; the list page is never a subject
+    assert {q["source"] for q in qs} == {"Aquemini", "Big Boi"}
+    # The producer isn't in the text; Savannah is, but not as a birthplace
+    assert dropped["article doesn't state it"] == 2
+    assert "wd-Q1-P162" not in by_id and "wd-Q2-P19" not in by_id
+    assert by_id["wd-Q2-P463"]["answers"] == ["Outkast", "OutKast"]
+    assert by_id["wd-Q2-P463"]["match"] == "any"
+    album = next(q for q in qs if q["source"] == "Aquemini")
+    assert album["expected"] == ["Aquemini"]
+    if album["id"] != "wd-Q1-P175":  # other record questions name the performer
+        assert "by Outkast" in album["question"]

@@ -44,6 +44,14 @@ def main() -> None:
     s.add_argument("--dir", type=Path, action="append", default=[],
                    help="also look in this Ollama model folder (repeatable)")
 
+    s = sub.add_parser("questions", help="generate a question set from Wikidata facts")
+    s.add_argument("--n", type=int, default=80, help="questions to sample (default 80)")
+    s.add_argument("--seed", type=int, default=1, help="a new seed draws a new sample")
+    s.add_argument("--out", type=Path, default=ROOT / "eval" / "heldout.jsonl")
+    s.add_argument("--exclude", type=Path, action="append", default=[],
+                   help="skip question ids already in this file (repeatable)")
+    s.add_argument("--refresh", action="store_true", help="refetch Wikidata facts")
+
     s = sub.add_parser("eval", help="measure retrieval against a question set")
     s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
     s.add_argument("--label", default="", help="name for this run, e.g. 'chunk200'")
@@ -106,6 +114,19 @@ def main() -> None:
         for p in args.dir:
             found = models.store_models(p)
             print(f"{p}: " + (", ".join(found) if found else "no Ollama models found in this folder"))
+    elif args.cmd == "questions":
+        import json
+        from . import wikidata
+        from .wiki import Wiki
+        pages = [json.loads(line) for line in open(CFG.pages_path, encoding="utf-8")]
+        data = wikidata.fetch(Wiki(), [p["title"] for p in pages],
+                              CFG.data_dir / "wikidata.json", args.refresh)
+        exclude = {json.loads(line)["id"] for f in args.exclude
+                   for line in open(f, encoding="utf-8") if line.strip()}
+        qs, dropped = wikidata.generate(pages, data, args.n, args.seed, exclude)
+        args.out.write_text("".join(json.dumps(q, ensure_ascii=False) + "\n" for q in qs),
+                            encoding="utf-8")
+        print(f"Wrote {len(qs)} questions to {args.out}; dropped candidates: {dropped}")
     elif args.cmd == "eval":
         from . import evaluate
         if args.web_filter:

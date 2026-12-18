@@ -14,8 +14,9 @@ Every default was chosen by measuring it on hand-written question sets ([docs/ev
 | Unanswerable questions declined | 8 of 8 |
 | "Why/how" questions, 14: key points covered, first answer → with "more detail" | 0.74 → 0.87 |
 | Follow-ups, 14: right article reaches the model | 0.93 |
+| Held-out, 80 generated from Wikidata, never tuned on: retrieval first / top 10; answers correct | 0.96 / 1.00; 0.95 |
 
-The sets are small, so one question is 1.4–7 points. Hybrid BM25 retrieval and a cross-encoder reranker are built and measured, but they did not beat the default, so they are off.
+The held-out questions are generated: `python -m hiphop_rag questions` turns Wikidata facts about the corpus into questions, and keeps a question only when its article states the fact. A new seed gives a new set, so no one has to keep writing questions ([details](docs/evaluation.md#held-out-questions-from-wikidata)). The sets are small, so one question is 1.4–7 points. Hybrid BM25 retrieval and a cross-encoder reranker are built and measured, but they did not beat the default, so they are off.
 
 ## How it works
 
@@ -143,6 +144,7 @@ hiphop_rag/
   models.py                      Ollama model check; finds model folders if one is missing
   llm.py, agent.py               chat backends (Ollama, OpenAI-compatible); optional agent mode
   evaluate.py                    retrieval, context, answer, follow-up and filter metrics
+  wikidata.py                    held-out question sets generated from Wikidata facts
 eval/            question sets
 scripts/         server launch scripts
 security/        Promptfoo adversarial tests and a results summary

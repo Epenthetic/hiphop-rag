@@ -14,6 +14,7 @@ Every change to retrieval or generation was measured on hand-written question se
 | `eval/synthesis.jsonl` | 14 | "why/how" questions with 3–4 key points each |
 | `eval/followups.jsonl` | 14 | follow-ups that depend on the previous question |
 | `eval/web_filter.jsonl` | 12 (44 snippets) | the web lookup's local filter |
+| `eval/heldout.jsonl` | 80 | held out: generated from Wikidata facts, never used for tuning (see below) |
 
 Retrieval questions list `expected` article titles: every article whose text contains the answer (audited 2026-12-07). Unknown titles trigger a warning, so a typo doesn't look like a miss. The sets deliberately include aliases (Puff Daddy / Diddy, Jay Dee / J Dilla, Mos Def / Yasiin Bey), titles that are ordinary phrases ("The Blueprint"), questions spanning two articles, and answers found only in Personnel sections.
 
@@ -24,6 +25,7 @@ python -m hiphop_rag eval --answers --questions eval/answers.jsonl       # gener
 python -m hiphop_rag eval --answers --more --questions eval/synthesis.jsonl
 python -m hiphop_rag eval --followups --questions eval/followups.jsonl
 python -m hiphop_rag eval --web-filter
+python -m hiphop_rag questions --n 80 --seed 2 --out eval/heldout2.jsonl --exclude eval/heldout.jsonl  # a new held-out sample
 ```
 
 Change one setting at a time and label each run. Settings are environment variables (`hiphop_rag/config.py`); a different chunking needs its own collection:
@@ -33,6 +35,29 @@ CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag chunk
 CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag index
 CHUNK_WORDS=200 OVERLAP_WORDS=40 COLLECTION=c200 python -m hiphop_rag eval --label chunk200
 ```
+
+### Held-out questions from Wikidata
+
+The hand-written sets were written by the person who tuned the system against them, so a held-out set is needed to check that the gains aren't fitted to those questions. Writing a fresh set by hand for every round doesn't scale, so `python -m hiphop_rag questions` generates one:
+
+1. Each corpus article is mapped to its Wikidata item. Wikidata is CC0, so the generated questions can be committed.
+2. Facts are read per article type: a record's performer, year, label, producer, album, and the albums right before and after it; an artist's birthplace, birth year, birth name, groups and label; a group's members; a label's founder, founding year and owner.
+3. Each fact becomes a templated question. The gold answers are the value's label and aliases, and any one of them counts (`"match": "any"`).
+4. A question is kept only if one sentence of the article holds both the answer and a word for the relation ("born in", "produced", "founded", "signed"…). An answer that merely appears somewhere ("a Grand Royal Records employee", "a rapper from Saint Paul") doesn't count. This drops about 9,000 of the candidate facts, and 559 more whose answer is written in the question.
+5. Sampling is spread evenly over the templates, one question per article. A new `--seed` draws a new sample, and `--exclude` skips questions used before.
+
+The checks are the same string checks as the hand-written sets. Misses still need a read: Wikidata can list one value where several are right, or carry a wrong one. While the generator was being built, reviewing two drafts of the set found three faults, all fixed before the set was frozen. A birth date "(born May 1, 1973)" passed as a birthplace cue. "Before" matched any earlier album, not the one right before. A Wikidata alias ("Third Ward Trill") was used as Beyoncé's name.
+
+Results on the frozen set (seed 1), qwen3.5:9b, default settings:
+
+| | Result |
+|---|---|
+| Retrieval: right article first / in the top 10 | 0.96 / 1.00 (MRR 0.98) |
+| Answers correct, string check | 0.95 (76 of 80) |
+| Misses that are bad questions | 2: U-God was signed to several labels and the question took one; Wikidata's "previous album" for *Like Father, Like Son* is wrong |
+| Misses that are model errors | 2: declined with the answer in a cited source ("his previous album, The Truest Shit I Ever Said"; "born and raised in various parts of Atlanta") |
+
+The held-out numbers match the hand-written ones (retrieval 0.95 / 0.98, answers 0.93–0.97), so the earlier tuning doesn't appear to be fitted to those questions. Both drafts showed the same main weakness: the 9B declines when the answer is in its sources but phrased differently from the question. Four of the six real errors across the drafts were refusals of this kind.
 
 ## Retrieval
 
