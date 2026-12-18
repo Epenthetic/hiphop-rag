@@ -89,9 +89,9 @@ Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: 
 
 The 9B model with an 8k context needs about 7 GB of VRAM. On the 38-question answer set the median was 2.1 s per answer on an RTX 2070 Super (8 GB) and 1.2 s on an RTX 5060 Ti (16 GB), search about 0.1 s of it; explanations take longer, and the first question after a start also loads the model. Eval runs unload the model when they finish. Otherwise free the VRAM with `ollama stop qwen3.5:9b`.
 
-**Agent mode** (`AGENT=1`, off by default): the model starts from the same sources and may call `search(query, article)` or `credits(question)` up to `AGENT_STEPS` (3) times before it answers. The gate, the step limit, argument checks and the citation check stay in code, and there is no web tool. On the current evals it made no difference with the 9B; see [docs/evaluation.md](docs/evaluation.md#agent-mode).
+**Agent mode** (`AGENT=1`, off by default): the model starts from the same sources and may call `search(query, article)` or `credits(question)` up to `AGENT_STEPS` (3) times before it answers. The gate, the step limit, argument checks and the citation check stay in code, and there is no web tool. On the current evals it made no difference with the 9B and lowered Qwen4-35B-A3B's short-answer scores; neither model used the tools much. See [docs/evaluation.md](docs/evaluation.md#agent-mode).
 
-**Another chat server**: `CHAT_BACKEND=openai` with `CHAT_URL` (default `http://127.0.0.1:8089`) sends generation to any OpenAI-compatible server, such as llama.cpp's `llama-server`; set `CHAT_API_KEY` if it needs one. Embeddings still come from Ollama.
+**Another chat server**: `CHAT_BACKEND=openai` with `CHAT_URL` (default `http://127.0.0.1:8089`) sends generation to any OpenAI-compatible server, such as llama.cpp's `llama-server`; set `CHAT_API_KEY` if it needs one. Embeddings still come from Ollama. With Qwen4-35B-A3B served this way, synthesis key-point coverage rose from 0.76 to 0.90, and the other answer sets stayed within one question of the 9B ([details](docs/evaluation.md#qwen4-35b-a3b-llamacpp)).
 
 ## Optional web lookup
 

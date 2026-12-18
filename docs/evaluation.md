@@ -254,3 +254,21 @@ The 9B never called a tool when it had sources, although it calls `search` corre
 So agent mode is off, and the agent prompt is not adopted. The same pipeline scored 0.93 on the answer set on the old GPU and 0.97 on the new one, with nothing else changed: GPU arithmetic differs, and one or two answers near the boundary flip. Differences of one or two questions on these sets are noise.
 
 Questions where looking further should help, such as ex15 (the track is named in one article, the story in another), are not in the answer sets. The 9B declined ex15 in agent mode with "My Name Is" in its sources, without searching that article. A held-out set with multi-step questions, and a model that uses tools, are needed before agent mode can be judged.
+
+### Qwen4-35B-A3B (llama.cpp)
+
+The same sets with Qwen4-35B-A3B (a mixture-of-experts model with about 3B parameters active per token; Unsloth UD-IQ4_XS GGUF), served by `llama-server` across the RTX 5060 Ti and an RTX 2070 Super, 16k context, through `CHAT_BACKEND=openai`. Retrieval is unchanged, so context hit is the same as with the 9B.
+
+| | answers | hard | credits | synthesis | tool calls | mean seconds (answers / synthesis) |
+|---|---|---|---|---|---|---|
+| 9B pipeline | 0.97 | 0.95 | 0.95 | 0.76 | – | |
+| Qwen4 pipeline | 1.00 | 0.95 | 0.95 | 0.90 | – | 1.8 / 7.4 |
+| Qwen4 agent | 0.93 | 0.84 | 1.00 | 0.87 | 2 of 82 questions | 2.5 / 11.8 |
+
+- Synthesis key-point coverage rises from 0.76 to 0.90 on the first answer, without "more detail" (the 9B reached 0.86 only with it). This is the one gain clearly larger than the one-or-two-question noise. Point support is 0.98, so the extra points are grounded in the sources.
+- On the short-answer sets the pipeline gains one question (answers) and ties on hard and credits. Both models miss the same hard question (ah03) and the same credits question (cr20).
+- Agent mode makes Qwen4 worse on the short-answer sets. It called a tool on 2 of 82 questions. The longer agent prompt made it more cautious: it declined "In what year was The College Dropout released?" with the answer in its sources, and it got two hard questions wrong. Its one useful lookup fixed cr20 ("What albums did Dave Cooley work on?") through `credits`.
+- Two of the agent's unanswerable-question replies ("I am unable to answer this question using the provided sources", "none of them mention…") are correct abstentions that the scorer's decline phrases miss. Its real abstention is 8 of 8, like the pipeline's.
+- Runs are deterministic at a fixed seed: a second pipeline run gave the same scores. The first run's timings are not reported: memory pressure from another process slowed prompt processing about 50-fold until that process closed.
+
+The default chat model stays qwen3.5:9b. Qwen4 needs llama.cpp and about 32 GB of weights split across two GPUs and system memory, so the GPU can't be shared with games while it runs. Agent mode stays off for both models.
