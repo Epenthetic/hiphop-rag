@@ -14,7 +14,6 @@ import re
 import requests
 
 from .config import Config
-from .models import post
 from .retrieve import Retriever
 
 SYSTEM_PROMPT = """You answer questions about hip-hop using only the numbered sources provided.
@@ -180,18 +179,15 @@ def respond(cfg: Config, question: str, hits: list[dict], history: list[dict] | 
 
 
 def generate(cfg: Config, messages: list[dict]) -> str:
-    body = {"model": cfg.chat_model, "messages": messages, "stream": False, "think": cfg.chat_think,
-            "options": {"temperature": 0.1, "num_ctx": cfg.chat_ctx, "seed": cfg.chat_seed}}
-    for attempt in range(2):
-        data = post(cfg.ollama_url.rstrip("/") + "/api/chat", body, timeout=600).json()
-        content = data["message"]["content"].strip()
-        if content:
-            return content
-        if data.get("done_reason") == "length":
+    from .llm import chat
+    for seed in (cfg.chat_seed, cfg.chat_seed + 1):
+        reply = chat(cfg, messages, seed=seed)
+        if reply["content"]:
+            return reply["content"]
+        if reply["stopped_for_length"]:
             return "(No answer: the model ran out of context. Raise CHAT_CTX or lower -k.)"
         # Rarely the model stops at once with nothing written (seen once in
         # ~80 eval answers; not reproducible). Retry once with another seed.
-        body["options"]["seed"] = cfg.chat_seed + 1
     return "(No answer: the model returned an empty reply twice.)"
 
 
@@ -219,6 +215,16 @@ def print_sources(hits: list[dict]) -> None:
 
 def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:
     retriever = Retriever(cfg)
+    if cfg.agent and not retrieve_only:
+        from .agent import answer as agent_answer
+        text, withheld, hits, trace, route = agent_answer(cfg, question, retriever)
+        for t in trace:
+            print(f"Tool: {t}")
+        print(text + ("\n(The model's answer cited no source, so it was withheld.)" if withheld else ""))
+        if hits:
+            print("\nSources:")
+            print_sources(hits)
+        return
     searched = retriever.rewrite(question)
     if searched != question:
         print(f"Searching: {searched}")
@@ -242,6 +248,8 @@ def run(cfg: Config, question: str, k: int | None, retrieve_only: bool) -> None:
 
 def unload(cfg: Config) -> None:
     """Ask Ollama to drop the chat model from memory now instead of after its idle timeout."""
+    if cfg.chat_backend != "ollama":
+        return  # another server's model is its owner's to stop
     try:
         requests.post(cfg.ollama_url.rstrip("/") + "/api/generate",
                       json={"model": cfg.chat_model, "keep_alive": 0}, timeout=30)

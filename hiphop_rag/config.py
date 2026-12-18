@@ -25,6 +25,12 @@ class Config:
     ollama_url: str = _env("OLLAMA_URL", "http://127.0.0.1:11434")
     embed_model: str = _env("EMBED_MODEL", "nomic-embed-text")
     chat_model: str = _env("CHAT_MODEL", "qwen3.5:9b")
+    # Where the chat model runs (llm.py): "ollama", or "openai" for any
+    # OpenAI-compatible server such as llama.cpp's llama-server at CHAT_URL.
+    # The embedder always uses Ollama. CHAT_API_KEY is read from the
+    # environment when needed and never stored in settings or eval results.
+    chat_backend: str = _env("CHAT_BACKEND", "ollama")
+    chat_url: str = _env("CHAT_URL", "http://127.0.0.1:8089")
     # Context window for generation. Ollama's default (4096) is too small for
     # six chunks plus a reasoning trace.
     chat_ctx: int = int(_env("CHAT_CTX", "8192"))
@@ -73,6 +79,10 @@ class Config:
     # question (retrieve.py); ENTITY_BONUS lowers their chunks' distance
     entity_steer: bool = _env("ENTITY_STEER", "1") == "1"
     entity_bonus: float = float(_env("ENTITY_BONUS", "0.05"))
+    # Agent mode (agent.py): the model may run up to AGENT_STEPS more
+    # searches or credit lookups before it answers
+    agent: bool = _env("AGENT", "0") == "1"
+    agent_steps: int = int(_env("AGENT_STEPS", "3"))
     # Decline without calling any model when the question names nothing the
     # router knows and its nearest chunk is farther than this (answer.py).
     # 0 turns the gate off.
@@ -136,6 +146,8 @@ class Config:
             "top_k": self.top_k,
             "neighbors": self.neighbors,
             "chat_model": self.chat_model,
+            "chat_backend": self.chat_backend,
+            "agent_steps": self.agent_steps if self.agent else None,
             "chat_ctx": self.chat_ctx,
             "chat_think": self.chat_think,
             "chat_seed": self.chat_seed,

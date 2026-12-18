@@ -232,3 +232,25 @@ The bigger corpus exposed two alias problems, fixed before the numbers above wer
 - R. Kelly's redirect "It On" fired on "what album was it on?" (this predates the new corpus). A multi-word alias is now dropped when the corpus writes the whole phrase in lowercase in at least 15% of its uses (the router's ordinary-word share). Checking each word instead would have dropped "Organized Noise" and "Large Pro"; the phrase check keeps them. 163 aliases dropped this way, such as "turn it up", "the story" and "common sense" (Common's old name, a loss).
 
 Embedding the new chunks took one incremental run, since chunk ids are stable. A full read of the collection past ~32k chunks failed inside Chroma ("too many SQL variables"); those reads are now paged.
+
+## Agent mode
+
+In the pipeline, code decides every step and the model is called once. In agent mode (`AGENT=1`) the model starts from the same sources and may call two tools up to three times before answering: `search(query, article)` (vector search, optionally inside one article) and `credits(question)` (the credits database through the router's fixed queries; the model never writes SQL). Results join one numbered source list, and the citation check applies to the final answer. The relevance gate runs before the model is involved, arguments are type- and length-checked, an unknown article name is ignored, and there is no web tool.
+
+Results with qwen3.5:9b on an RTX 5060 Ti (answer sets; synthesis is the first answer, without "more detail"):
+
+| | answers | hard | credits | synthesis | tool calls |
+|---|---|---|---|---|---|
+| pipeline | 0.97 | 0.95 | 0.95 | 0.76 | – |
+| agent | 1.00 | 1.00 | 0.95 | 0.75 | 0 of 82 questions |
+| agent prompt, no tools offered | 1.00 | 1.00 | | | – |
+| pipeline, 16k context (as the agent) | 0.97 | 0.95 | | | – |
+
+The 9B never called a tool when it had sources, although it calls `search` correctly when told to use a tool. The higher scores come from the longer system prompt alone, and they are two questions on the edge of the scorer, neither a real improvement:
+
+- "Which Outkast album won the Grammy Award for Album of the Year?": the answer counted as correct says "None of the Outkast albums won…" and then names *Speakerboxxx/The Love Below* as the winner. The scorer found the album and no decline phrase it knows. A scorer weakness.
+- "Which Outkast studio album came out right before Speakerboxxx/The Love Below?": the answer names *Stankonia*, which is right, but its reason (first-week sales) doesn't establish release order.
+
+So agent mode is off, and the agent prompt is not adopted. The same pipeline scored 0.93 on the answer set on the old GPU and 0.97 on the new one, with nothing else changed: GPU arithmetic differs, and one or two answers near the boundary flip. Differences of one or two questions on these sets are noise.
+
+Questions where looking further should help, such as ex15 (the track is named in one article, the story in another), are not in the answer sets. The 9B declined ex15 in agent mode with "My Name Is" in its sources, without searching that article. A held-out set with multi-step questions, and a model that uses tools, are needed before agent mode can be judged.

@@ -110,7 +110,8 @@ def check(cfg: Config, extra: list[Path] = (), dirs: list[Path] | None = None) -
     if names is None:
         raise ModelError(f"Ollama isn't reachable at {cfg.ollama_url}. Start Ollama "
                          "(or set OLLAMA_URL) and try again.")
-    required = {"chat": cfg.chat_model}
+    # A chat model on another server (CHAT_BACKEND=openai) isn't Ollama's to check.
+    required = {"chat": cfg.chat_model} if cfg.chat_backend == "ollama" else {}
     if cfg.embedder == "ollama":
         required["embedding"] = cfg.embed_model
     missing = {role: m for role, m in required.items() if not has(names, m)}
@@ -147,7 +148,7 @@ def check(cfg: Config, extra: list[Path] = (), dirs: list[Path] | None = None) -
     raise ModelError("\n".join(lines))
 
 
-def post(url: str, body: dict, timeout: float) -> requests.Response:
+def post(url: str, body: dict, timeout: float, headers: dict | None = None) -> requests.Response:
     """POST to Ollama; retry once after a server error or a dropped connection.
 
     Ollama's runner for the 9B model crashes now and then on this machine
@@ -157,7 +158,7 @@ def post(url: str, body: dict, timeout: float) -> requests.Response:
     retried: repeating them can't help."""
     for attempt in (1, 2):
         try:
-            r = requests.post(url, json=body, timeout=timeout)
+            r = requests.post(url, json=body, timeout=timeout, headers=headers)
             if r.status_code < 500 or attempt == 2:
                 r.raise_for_status()
                 return r

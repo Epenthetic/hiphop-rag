@@ -85,9 +85,13 @@ The web UI shows each answer with linked citations, the route taken and the retr
 
 The server uses only the standard library and listens on localhost. It rejects foreign Host headers, renders all text with `textContent` under a strict Content-Security-Policy, and keeps no state between requests.
 
-Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: `CHAT_MODEL`, `TOP_K`, `RETRIEVER=vector|bm25|hybrid`, `ALIASES`, `RERANK`, `ROUTER`, `ENTITY_STEER`, `ENTITY_BONUS`, `GATE_DISTANCE`, `SECOND_HOP`, `NEIGHBORS`, `COLLECTION`. If you change `EMBED_MODEL`, use a new `COLLECTION`: the index refuses queries from a different embedder.
+Settings are environment variables, listed in `hiphop_rag/config.py`. Examples: `CHAT_MODEL`, `TOP_K`, `RETRIEVER=vector|bm25|hybrid`, `ALIASES`, `RERANK`, `ROUTER`, `ENTITY_STEER`, `ENTITY_BONUS`, `GATE_DISTANCE`, `SECOND_HOP`, `NEIGHBORS`, `COLLECTION`, `AGENT`, `CHAT_BACKEND`. If you change `EMBED_MODEL`, use a new `COLLECTION`: the index refuses queries from a different embedder.
 
-On an 8 GB GPU, the 9B model with an 8k context runs mostly on the GPU. On the 38-question answer set the median is 2.1 s per answer (search about 0.1 s of it); explanations take longer, and the first question after a start also loads the model. Eval runs unload the model when they finish. Otherwise free the VRAM with `ollama stop qwen3.5:9b`.
+The 9B model with an 8k context needs about 7 GB of VRAM. On the 38-question answer set the median was 2.1 s per answer on an RTX 2070 Super (8 GB) and 1.2 s on an RTX 5060 Ti (16 GB), search about 0.1 s of it; explanations take longer, and the first question after a start also loads the model. Eval runs unload the model when they finish. Otherwise free the VRAM with `ollama stop qwen3.5:9b`.
+
+**Agent mode** (`AGENT=1`, off by default): the model starts from the same sources and may call `search(query, article)` or `credits(question)` up to `AGENT_STEPS` (3) times before it answers. The gate, the step limit, argument checks and the citation check stay in code, and there is no web tool. On the current evals it made no difference with the 9B; see [docs/evaluation.md](docs/evaluation.md#agent-mode).
+
+**Another chat server**: `CHAT_BACKEND=openai` with `CHAT_URL` (default `http://127.0.0.1:8089`) sends generation to any OpenAI-compatible server, such as llama.cpp's `llama-server`; set `CHAT_API_KEY` if it needs one. Embeddings still come from Ollama.
 
 ## Optional web lookup
 
@@ -137,6 +141,7 @@ hiphop_rag/
   web.py, web.html, web.js       local web UI
   web_lookup.py                  optional cloud web search with local filtering
   models.py                      Ollama model check; finds model folders if one is missing
+  llm.py, agent.py               chat backends (Ollama, OpenAI-compatible); optional agent mode
   evaluate.py                    retrieval, context, answer, follow-up and filter metrics
 eval/            question sets
 scripts/         server launch scripts

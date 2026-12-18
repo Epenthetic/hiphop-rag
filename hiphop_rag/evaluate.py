@@ -219,10 +219,17 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
     details = []
     try:
         for q in questions:
-            route, sources = gather(cfg, q["question"], cfg.top_k, retriever, router)
-            t0 = time.time()
-            text, withheld = respond(cfg, q["question"], sources)
-            secs = time.time() - t0
+            trace = None
+            if cfg.agent:   # AGENT=1: the model may search again before answering (agent.py)
+                from .agent import answer as agent_answer
+                t0 = time.time()
+                text, withheld, sources, trace, route = agent_answer(cfg, q["question"], retriever, router)
+                secs = time.time() - t0
+            else:
+                route, sources = gather(cfg, q["question"], cfg.top_k, retriever, router)
+                t0 = time.time()
+                text, withheld = respond(cfg, q["question"], sources)
+                secs = time.time() - t0
             answerable = q.get("answerable", True)
             answers = q.get("answers", [])
             context = " " + norm(" ".join(f"{s['metadata']['title']} {s['text']}" for s in sources)) + " "
@@ -231,7 +238,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
                 r["context_points"] = sum(any(norm(a) in context for a in alts)
                                           for alts in q["points"]) / len(q["points"])
                 mark = f"{len(r['covered'])}/{len(q['points'])}"
-                if more:
+                if more and not cfg.agent:
                     # One "more detail" turn, as the web UI does it; score both answers together
                     hist = [{"question": q["question"], "answer": text}]
                     _, extra = gather(cfg, q["question"], cfg.top_k, retriever, router,
@@ -255,11 +262,13 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
             details.append({"id": q["id"], "question": q["question"], "answerable": answerable,
                             "kind": "points" if "points" in q else "answer",
                             "route": route, "seconds": round(secs, 1), "answer": text,
-                            "withheld": withheld, **r,
+                            "withheld": withheld, **r, "agent_trace": trace,
                             "answers": answers, "points": q.get("points"),
                             "sources": [f"{s['metadata']['title']} > {s['metadata']['section']}"
                                         for s in sources]})
             print(f"  {q['id']} {mark:8} {secs:5.1f}s  {text[:90]!r}")
+            for t in trace or []:
+                print(f"      tool: {t}")
     finally:
         unload(cfg)  # free VRAM for the next model or for other use
 
@@ -285,7 +294,7 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
             "invalid_citation": rate(P, lambda d: bool(d["invalid"]) or bool(d.get("more_invalid"))),
             "mean_seconds": mean(P, lambda d: d["seconds"]),
         }
-        if more:
+        if more and not cfg.agent:
             metrics["coverage_with_more"] = mean(P, lambda d: d["coverage_with_more"])
             metrics["more_point_support"] = (sum(len(d["more_supported"]) for d in P)
                                              / (sum(len(d["more_covered"]) for d in P) or 1))
@@ -314,6 +323,12 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
 
 
 def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, details: list) -> dict:
+    if cfg.agent:   # how often the agent looked something up
+        traces = [d["agent_trace"] or [] for d in details]
+        metrics["mean_lookups"] = sum(map(len, traces)) / (len(traces) or 1)
+        metrics["used_lookups"] = sum(bool(t) for t in traces) / (len(traces) or 1)
+        print(f"  lookups per question {metrics['mean_lookups']:.2f}; "
+              f"questions with a lookup {metrics['used_lookups']:.2f}")
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-answers{'-' + label if label else ''}.json"

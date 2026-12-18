@@ -806,14 +806,14 @@ def test_ollama_post_retries_once_on_server_error(monkeypatch):
         r._content = b"{}"
         return r
     monkeypatch.setattr(models.time, "sleep", lambda s: None)
-    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout: fake(url, json, timeout, [500, 200]))
+    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout, **kw: fake(url, json, timeout, [500, 200]))
     assert models.post("http://x", {}, 1).status_code == 200 and len(calls) == 2
     calls.clear()
-    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout: fake(url, json, timeout, [500, 500]))
+    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout, **kw: fake(url, json, timeout, [500, 500]))
     with pytest.raises(requests.HTTPError):
         models.post("http://x", {}, 1)
     calls.clear()
-    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout: fake(url, json, timeout, [404]))
+    monkeypatch.setattr(models.requests, "post", lambda url, json, timeout, **kw: fake(url, json, timeout, [404]))
     with pytest.raises(requests.HTTPError):
         models.post("http://x", {}, 1)
     assert len(calls) == 1                     # a bad request is not repeated

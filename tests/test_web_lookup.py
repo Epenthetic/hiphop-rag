@@ -208,3 +208,87 @@ def test_gate_rule_in_gather():
     assert ans.gather(replace(cfg, gate_distance=0), "q", 6, FakeRetriever(0.40), nobody)[0] == "rag"
     text, withheld = ans.respond(cfg, "q", [])
     assert text == ans.GATED and not withheld and ans.REFUSAL.search(text)
+
+
+class _AgentRetriever:
+    """Fake retriever: the first search returns c0-c2; later searches c10+."""
+    def __init__(self, distance=0.2):
+        self.distance, self.calls = distance, []
+
+    def search(self, q, n, where=None):
+        self.calls.append((q, where))
+        base = 0 if len(self.calls) == 1 else 10 * len(self.calls)
+        return [{"id": f"c{base + i}", "text": f"text {q}", "distance": self.distance,
+                 "metadata": {"title": "Known Album", "section": "S", "url": "u"}} for i in range(n)]
+
+    def widen(self, hits, n, exclude):
+        return hits
+
+    def titles(self):
+        return {"Known Album"}
+
+
+def test_agent_searches_then_answers_with_citations_across_all_sources(monkeypatch):
+    from hiphop_rag import agent
+    from hiphop_rag.router import Route
+    cfg = replace(CFG, router=True, agent=True, agent_steps=3, neighbors=0, top_k=3)
+    replies = iter([
+        {"content": "", "stopped_for_length": False, "tool_calls": [
+            {"id": "a", "name": "search", "arguments": {"query": "My Name Is", "article": "Known Album"}},
+            {"id": "b", "name": "search", "arguments": {"query": "x", "article": "Not An Article"}},
+            {"id": "c", "name": "drop_tables", "arguments": {}}]},
+        {"content": "It was \"My Name Is\" [4].", "stopped_for_length": False, "tool_calls": []}])
+    seen_messages = []
+    def fake_chat(cfg, messages, tools=None, seed=None, ctx=None):
+        seen_messages.append([m.copy() for m in messages])
+        return next(replies)
+    monkeypatch.setattr(agent, "chat", fake_chat)
+
+    class Named:
+        def route(self, q):
+            return Route("rag", people=["Eminem"])
+    r = _AgentRetriever()
+    text, withheld, sources, trace, route = agent.answer(cfg, "Which beat?", r, Named())
+    assert text == 'It was "My Name Is" [4].' and not withheld
+    assert len(sources) == 9                                   # 3 from gather + 3 + 3
+    assert r.calls[1] == ("My Name Is", {"title": "Known Album"})
+    assert r.calls[2] == ("x", None)                           # unknown article: whole index
+    assert trace[0].startswith("search 'My Name Is' in 'Known Album': 3 new [4-6]")
+    assert "not found" in trace[1] and trace[2].startswith("rejected call drop_tables")
+    tool_msgs = [m for m in seen_messages[1] if m["role"] == "tool"]
+    assert tool_msgs[0]["content"].startswith("[4] Known Album > S")
+
+
+def test_agent_never_calls_the_model_for_a_gated_question(monkeypatch):
+    from hiphop_rag import agent
+    from hiphop_rag.router import Route
+    cfg = replace(CFG, router=True, agent=True, gate_distance=0.36, neighbors=0)
+    monkeypatch.setattr(agent, "chat", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+
+    class Nobody:
+        def route(self, q):
+            return Route("rag")
+    text, withheld, sources, trace, route = agent.answer(cfg, "Boiling point of water?",
+                                                         _AgentRetriever(0.5), Nobody())
+    assert route == "gated" and text.startswith("The sources don't answer") and sources == []
+
+
+def test_agent_step_limit_forces_an_answer(monkeypatch):
+    from hiphop_rag import agent
+    from hiphop_rag.router import Route
+    cfg = replace(CFG, router=True, agent=True, agent_steps=2, neighbors=0, top_k=2)
+    offered = []
+    def greedy(cfg, messages, tools=None, seed=None, ctx=None):
+        offered.append(tools is not None)
+        if tools:
+            return {"content": "", "stopped_for_length": False, "tool_calls": [
+                {"id": "a", "name": "search", "arguments": {"query": f"q{len(offered)}"}}]}
+        return {"content": "Uncited claim.", "stopped_for_length": False, "tool_calls": []}
+    monkeypatch.setattr(agent, "chat", greedy)
+
+    class Named:
+        def route(self, q):
+            return Route("rag", people=["X"])
+    text, withheld, sources, trace, _ = agent.answer(cfg, "q", _AgentRetriever(), Named())
+    assert offered == [True, True, False] and len(trace) == 2
+    assert withheld and text == "The sources don't answer this question."   # check_cited still applies
