@@ -12,6 +12,7 @@ data/*/
 # Private notes, not for the repo
 CLAUDE.md
 decisions.md
+HANDOFF.md
 
 # Machine-local Claude Code settings (permission rules)
 .claude/settings.local.json
