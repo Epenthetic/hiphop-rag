@@ -599,6 +599,40 @@ def test_check_answer_self_contradiction_is_incorrect_whatever_the_hedge():
     assert r["refused"] and not r["contradiction"] and not r["correct"]
 
 
+OUTKAST_SRC = [{"metadata": {"title": "Outkast", "section": "Awards"},
+                "text": "Speakerboxxx/The Love Below won Album of the Year. Stankonia came out in 2000."}]
+
+
+def test_check_answer_contradiction_after_a_clause_break_in_the_opening_sentence():
+    from hiphop_rag.evaluate import check_answer
+    # the denial and the answer joined by a semicolon, colon or dash in one sentence
+    for sep in ("; ", ": ", " — ", "—", " – "):
+        r = check_answer(f"No Outkast album won Album of the Year{sep}Speakerboxxx/The Love Below "
+                         "won it [1].", OUTKAST_SRC, ["Speakerboxxx/The Love Below"], "all")
+        assert r["contradiction"] and not r["correct"], sep
+
+
+def test_check_answer_flags_the_documented_false_positive():
+    from hiphop_rag.evaluate import check_answer
+    # a true denial followed by the answer: flagged so it gets read (docs, docstring)
+    for opener in ("No album came out between them", "No other album came between them"):
+        r = check_answer(f"{opener}; Stankonia was released right before [1].", OUTKAST_SRC,
+                         ["Stankonia"], "all")
+        assert r["contradiction"] and not r["correct"], opener
+
+
+def test_check_answer_clause_break_leaves_honest_answers_alone():
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    # an opener that is not a denial but has a semicolon, a gold string inside the
+    # denial clause itself, and an unspaced range dash (not a clause break)
+    for text in ("Speakerboxxx/The Love Below won Album of the Year; none of their other albums did [1].",
+                 "No album but Speakerboxxx/The Love Below won it; the others were nominated [1].",
+                 "No Outkast album of 1998–2003 won except Speakerboxxx/The Love Below [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert r["correct"] and not r["contradiction"], text
+
+
 def test_declines_catches_documented_misses_only_in_the_opening():
     from hiphop_rag.evaluate import check_answer, declines
     assert declines("I am unable to answer this question using the provided sources.")

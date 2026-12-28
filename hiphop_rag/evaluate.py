@@ -185,6 +185,21 @@ DENIAL = re.compile(
     r"|there (?:is|was|are|were|has been|have been) no\b)",
     re.I)
 
+# Where the denial's own clause ends inside the opening sentence: a semicolon,
+# a colon, an em dash, or a spaced en dash (an unspaced en dash is a range,
+# "1997–2009"). "No Outkast album won; Speakerboxxx/The Love Below won it" is
+# one sentence but two clauses, and the second one contradicts the first.
+CLAUSE_END = re.compile(r"[;:]|\s*—\s*|\s–\s")
+
+
+def denial_clause(opener: str) -> str:
+    """The opener's denial clause: the opener cut at the first clause boundary
+    after the denial words (DENIAL's match). Searching only after the match
+    keeps a lead-in intact, so the cut can only shorten the opener."""
+    m = DENIAL.match(opener)
+    end = CLAUSE_END.search(opener, m.end()) if m else None
+    return opener[:end.start()] if end else opener
+
 
 def refusal_phrase(text: str) -> bool:
     return bool(REFUSAL.search(text) or DECLINE.search(text))
@@ -231,19 +246,23 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     supported      every gold string the answer states appears in a source it
                    cites (each claim is traceable to its citations)
     contradiction  the answer opens by denying (DENIAL, not a decline) and
-                   then states a gold string after that sentence: "None of the
-                   Outkast albums won ... Speakerboxxx/The Love Below won ..."
-                   It is never counted correct. False positive: a true
-                   universal negative followed by the answer ("No other album
-                   came between them; Stankonia was released right before").
-                   The flag is printed so such answers get read."""
+                   then states a gold string after the denial's clause: "None
+                   of the Outkast albums won ... Speakerboxxx/The Love Below
+                   won ...", also within one sentence after a semicolon,
+                   colon or dash ("No Outkast album won; Speakerboxxx/The
+                   Love Below won it"). It is never counted correct. False
+                   positive: a true universal negative followed by the answer
+                   ("No album came out between them; Stankonia was released
+                   right before"). The flag is printed so such answers get
+                   read."""
     paras = [p.strip() for p in text.strip().split("\n\n") if p.strip()]
     opener = first_sentence(paras[0]) if paras else ""
     found = gold_found(answers, text)
     refused = declines(text)
     hedged = refusal_phrase(text)
-    rest = text.strip()[len(opener):]   # the opener is a prefix of the stripped text
-    stated_later = set(gold_found(answers, rest)) - set(gold_found(answers, opener))
+    clause = denial_clause(opener)
+    rest = text.strip()[len(clause):]   # the clause is a prefix of the stripped text
+    stated_later = set(gold_found(answers, rest)) - set(gold_found(answers, clause))
     contradiction = not refused and bool(DENIAL.match(opener)) and bool(stated_later)
     # An answer that names the gold string while declining part of the question
     # ("the sources say Madlib produced beats but not who produced most") is
