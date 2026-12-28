@@ -567,6 +567,135 @@ def test_check_answer_declining_is_not_correct():
                             src, ["Dr. Dre"], "all")["refused"]
 
 
+AN19 = ("None of the Outkast albums won the Grammy Award for Album of the Year. While their double album "
+        "*Speakerboxxx/The Love Below* won Album of the Year at the 46th Annual Grammy Awards, it is not "
+        "listed among the sources provided [1][2]. The sources state that *Stankonia* won Best Rap Album.")
+
+
+def test_check_answer_self_contradiction_is_incorrect_whatever_the_hedge():
+    from hiphop_rag.evaluate import check_answer
+    src = [{"metadata": {"title": "Outkast", "section": "Awards"},
+            "text": "Speakerboxxx/The Love Below won Album of the Year."}]
+    gold = ["Speakerboxxx/The Love Below"]
+    r = check_answer(AN19, src, gold, "all")
+    assert r["contradiction"] and not r["correct"] and not r["refused"]
+    # the same denial with no hedge phrase at all (the D45 wording that scored correct)
+    r = check_answer("None of the Outkast albums won Album of the Year. Speakerboxxx/The Love Below "
+                     "won it at the 46th Grammys [1].", src, gold, "all")
+    assert r["contradiction"] and not r["hedged"] and not r["correct"]
+    r = check_answer("Based on the sources, no Outkast album won. However, Speakerboxxx/The Love Below "
+                     "is listed as the winner [1].", src, gold, "all")
+    assert r["contradiction"] and not r["correct"]
+    # must not change: a correct answer that also mentions another album, a
+    # "No, ..." correction, and a decline (a false refusal, not a contradiction)
+    r = check_answer("Speakerboxxx/The Love Below won Album of the Year [1]. Stankonia did not win it; "
+                     "none of their other albums did.", src, gold, "all")
+    assert r["correct"] and not r["contradiction"]
+    r = check_answer("No, it was not Stankonia. Speakerboxxx/The Love Below won Album of the Year [1].",
+                     src, gold, "all")
+    assert r["correct"] and not r["contradiction"]
+    r = check_answer("The sources don't say which album won. Source [1] mentions Speakerboxxx/The Love "
+                     "Below.", src, gold, "all")
+    assert r["refused"] and not r["contradiction"] and not r["correct"]
+
+
+OUTKAST_SRC = [{"metadata": {"title": "Outkast", "section": "Awards"},
+                "text": "Speakerboxxx/The Love Below won Album of the Year. Stankonia came out in 2000."}]
+
+
+def test_check_answer_contradiction_after_a_clause_break_in_the_opening_sentence():
+    from hiphop_rag.evaluate import check_answer
+    # the denial and the answer joined by a semicolon, colon or dash in one sentence
+    for sep in ("; ", ": ", " — ", "—", " – "):
+        r = check_answer(f"No Outkast album won Album of the Year{sep}Speakerboxxx/The Love Below "
+                         "won it [1].", OUTKAST_SRC, ["Speakerboxxx/The Love Below"], "all")
+        assert r["contradiction"] and not r["correct"], sep
+
+
+def test_check_answer_clause_search_is_linear_on_long_whitespace():
+    import time
+    from hiphop_rag.evaluate import check_answer
+    # a denial opener followed by a long whitespace run with no clause break: a
+    # pattern with \s* around the em dash backtracks quadratically here
+    text = "No Outkast album won Album of the Year" + " " * 200_000 + \
+        ". Speakerboxxx/The Love Below won it [1]."
+    start = time.perf_counter()
+    r = check_answer(text, OUTKAST_SRC, ["Speakerboxxx/The Love Below"], "all")
+    assert time.perf_counter() - start < 2
+    assert r["contradiction"] and not r["correct"] and not r["refused"]
+
+
+def test_check_answer_flags_the_documented_false_positive():
+    from hiphop_rag.evaluate import check_answer
+    # a true denial followed by the answer: flagged so it gets read (docs, docstring)
+    for opener in ("No album came out between them", "No other album came between them"):
+        r = check_answer(f"{opener}; Stankonia was released right before [1].", OUTKAST_SRC,
+                         ["Stankonia"], "all")
+        assert r["contradiction"] and not r["correct"], opener
+
+
+def test_check_answer_clause_break_leaves_honest_answers_alone():
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    # an opener that is not a denial but has a semicolon, a gold string inside the
+    # denial clause itself, and an unspaced range dash (not a clause break)
+    for text in ("Speakerboxxx/The Love Below won Album of the Year; none of their other albums did [1].",
+                 "No album but Speakerboxxx/The Love Below won it; the others were nominated [1].",
+                 "No Outkast album of 1998–2003 won except Speakerboxxx/The Love Below [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert r["correct"] and not r["contradiction"], text
+
+
+def test_declines_catches_documented_misses_only_in_the_opening():
+    from hiphop_rag.evaluate import check_answer, declines
+    assert declines("I am unable to answer this question using the provided sources.")
+    assert declines("I'm unable to determine that from these sources.")
+    assert declines("None of them mention a second album by the group.")
+    assert declines("None of the provided sources explicitly state his birthplace.")
+    assert declines("Based on the provided sources, there is no specific mention of which album was "
+                    "released immediately before *The Tru Story: Continued*. Source [1] states that it "
+                    "continued his previous album, *The Truest Shit I Ever Said*.")
+    assert declines("There is no explicit mention of the label.")
+    # must not change (D33): a refusal phrase later in an answering text is a hedge
+    src = [{"metadata": {"title": "Eyedea & Abilities", "section": "History"},
+            "text": "The duo released First Born through Rhymesayers."}]
+    r = check_answer("The duo released First Born through Rhymesayers [1]. None of the sources mention "
+                     "a second label.", src, ["Rhymesayers"], "all")
+    assert not r["refused"] and r["hedged"] and not r["correct"]
+    assert not declines("Rhymesayers released it [1]. I am unable to find the exact date.")
+    assert not declines("None of their albums charted in the UK [1].")   # a statement, not a decline
+
+
+def test_gold_match_normalises_case_punctuation_accents_and_leading_the_only():
+    from hiphop_rag.evaluate import gold_found
+    assert gold_found(["The Truest Shit I Ever Said"], "his previous album, Truest Shit I Ever Said [1]")
+    assert gold_found(["Beyoncé"], "BEYONCE sang the hook")
+    assert gold_found(["Jay-Z"], "Jay Z rapped")
+    assert gold_found(["Speakerboxxx/The Love Below"], "Speakerboxxx: The Love Below won")
+    # "The" stays required when one ordinary word would remain
+    assert not gold_found(["The Game"], "the album sold well in a game week")
+    assert gold_found(["The Game"], "The Game featured on it")
+    # no fuzzy matching: middle names, '&' vs 'and', misspellings
+    assert not gold_found(["Jaime Meline"], "Jaime Stuart Meline produced it")
+    assert not gold_found(["Eyedea & Abilities"], "Eyedea and Abilities")
+    assert not gold_found(["Stankonia"], "Stankonya")
+
+
+def test_answer_metrics_report_none_for_empty_groups():
+    from hiphop_rag.evaluate import answer_metrics, format_metrics
+    row = {"kind": "answer", "answerable": True, "context_hit": True, "correct": True, "supported": True,
+           "cites": [1], "refused": False, "invalid": [], "withheld": False, "seconds": 1.0}
+    m = answer_metrics([row])
+    assert m["abstain_unanswerable"] is None and m["correct"] == 1.0 and m["contradiction"] == 0.0
+    assert "abstain_unanswerable=n/a" in format_metrics(m)
+    assert json.loads(json.dumps(m))["abstain_unanswerable"] is None
+    un = {**row, "answerable": False, "refused": True}
+    assert answer_metrics([row, un])["abstain_unanswerable"] == 1.0
+    miss = {**row, "context_hit": False, "correct": False}
+    m = answer_metrics([miss])
+    assert m["correct_given_context"] is None and m["false_refusal"] is None and m["correct"] == 0.0
+
+
 
 def test_check_cited_withholds_uncited_answers():
     from hiphop_rag.answer import UNCITED, UNCITED_MORE, check_cited

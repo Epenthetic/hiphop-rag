@@ -24,7 +24,7 @@ python -m hiphop_rag eval --context --questions eval/credits.jsonl       # answe
 python -m hiphop_rag eval --answers --questions eval/answers.jsonl       # generate and score
 python -m hiphop_rag eval --answers --more --questions eval/synthesis.jsonl
 python -m hiphop_rag eval --followups --questions eval/followups.jsonl
-python -m hiphop_rag eval --web-filter
+python -m hiphop_rag eval --web-filter --questions eval/web_filter.jsonl
 python -m hiphop_rag questions --n 80 --seed 2 --out eval/heldout2.jsonl --exclude eval/heldout.jsonl  # a new held-out sample
 ```
 
@@ -93,12 +93,14 @@ These questions were written after the database was built, so they show the gap 
 
 Scored against gold strings, without an LLM judge:
 
-- **correct**: every gold string is in the answer and the answer doesn't hedge ("the sources don't say …") anywhere. Compared after lowercasing and accent folding.
-- **declined**: the answer opens with a refusal phrase, or its last paragraph does. A refusal phrase elsewhere (a wrong answer whose bullet adds "there is no mention of X") is a hedge, not a decline.
+- **correct**: every gold string is in the answer (any one of them for `"match": "any"`), the answer doesn't hedge ("the sources don't say …") anywhere, and it doesn't contradict itself (below). Gold strings are compared after lowercasing, accent folding and dropping punctuation ("Jay-Z" = "Jay Z"). A gold title starting with "The" also matches without it when at least two words remain ("Truest Shit I Ever Said"); "The Game" keeps its "The", since "game" alone is an ordinary word. Nothing looser: a middle name ("Jaime Stuart Meline" for the gold "Jaime Meline"), "&" for "and" or a misspelling still doesn't match.
+- **declined**: the answer opens with a refusal phrase, or its last paragraph does. A refusal phrase elsewhere (a wrong answer whose bullet adds "there is no mention of X") is a hedge, not a decline. Besides the app's own refusal phrases, the scorer also accepts wordings such as "I am unable to answer …", "none of them / the sources mention …" and "there is no specific (explicit, direct …) mention of …".
+- **contradiction**: the opening sentence denies something outright ("None of …", "No *noun* …", "Neither …", "There was no …", also after a lead-in such as "Based on the sources,"; not "No, …" and not a decline) and a gold string the denial doesn't name appears after it. The denial ends at the end of the sentence or earlier, at a semicolon, a colon or a dash between clauses, so "No Outkast album won Album of the Year; *Speakerboxxx/The Love Below* won it" counts too. Example: "None of the Outkast albums won the Grammy Award for Album of the Year. While their double album *Speakerboxxx/The Love Below* won Album of the Year …". Such an answer is never counted correct, and the run lists it as `contra`. The rule can misfire on a true denial followed by the answer ("No album came out between them; *Stankonia* was released right before"), which is why it is flagged rather than silently scored.
 - **supported**: every gold string the answer states is in a source it cites.
 - **invalid citation**: a citation number past the end of the source list.
+- A rate with nothing to count is reported as `n/a` (saved as `null`): for example abstention on a set without unanswerable questions, which used to print 0.00.
 
-The automatic score can't read meaning ("no Outkast album won Album of the Year" names the album and passes), so every answer was also read by hand. 2026-12-08, k=6, fixed seed:
+The automatic score still can't read meaning beyond these rules, so every answer was also read by hand. 2026-12-08, k=6, fixed seed:
 
 | | basic (30) | hard (19) | credits (20) | unanswerable declined (8) | seconds per answer |
 |---|---|---|---|---|---|
@@ -112,6 +114,22 @@ Reviewed totals: 4B 62 of 69, 9B 63 of 69, so 9B is not measurably better here. 
 - **Retrieval**: the source saying *Stankonia* preceded *Speakerboxxx/The Love Below* wasn't in the top 6; "Dave Cooley" was routed to Coolio pages.
 - **The sources don't say** (declining is faithful): who produced *most* of *Madvillainy*; which album "Ether" is on. 4B then guessed the album.
 - **Generation**: both models said no Outkast album won Album of the Year although their source said *Speakerboxxx/The Love Below* did, and both missed Organized Noize on *Aquemini*. 4B also cited a Plies album (214,902 first week) for a Lil Wayne million-seller claim.
+
+The table uses the scorer of that date. Re-scored with the current one, the 9B automatic basic score is 0.93 instead of 0.97, the same as the reviewed score: the Outkast answer above is now caught as a self-contradiction.
+
+### Scorer fixes, re-scored (2026-12-28)
+
+Three blind spots were fixed together: the self-contradiction rule above, the three decline wordings the scorer missed, and `n/a` for rates with nothing to count (the leading-"The" rule came with them). The saved answer texts of the 2026-12-28 baseline runs (qwen3.5:9b, default settings) were scored again with the old and the new scorer, without generating anything. The old scorer reproduced every saved verdict.
+
+| Set | Old scorer | New scorer | Questions that changed |
+|---|---|---|---|
+| answers (30 + 8) | correct 0.97, abstention 8/8 | correct 0.97, abstention 8/8, contradiction 1 of 30 | an19 (Outkast Grammy) stays incorrect, now flagged as a contradiction; before, only the hedge wording "not listed among the sources" kept it from counting |
+| hard (19) | correct 0.95, abstention 0.00 | correct 0.95, abstention n/a | none |
+| credits (20) | correct 0.95, abstention 0.00 | correct 0.95, abstention n/a | none |
+| synthesis (14) | coverage 0.76 / 0.85, declined 1, "more detail" declined 4 | unchanged | none |
+| held-out (80) | correct 0.95, false refusal 2 of 79, abstention 0.00 | correct 0.95, false refusal 3 of 79, abstention n/a | C-Murder's previous album: "there is no specific mention of which album …" followed by the answer from its source, now counted as a decline |
+
+Correct scores don't move on any of these sets. Across all 99 saved answer runs, the new rules change verdicts on 6 questions, each checked by reading the answer: the Outkast answer (contradiction; 4 runs counted it correct), three openings that decline ("None of the provided sources state which Nas album …", "there is no specific information …", the C-Murder answer), and Qwen4 agent mode's two missed abstentions (see Agent mode: its abstention now scores 8 of 8 instead of 6 of 8). The Nas "Ether" decline (ah09) appears in seven older 9B hard runs, whose false refusal rises from 1 to 2 of 19; it didn't recur in the baseline. One extra gold alias ("The 2 Live Crew") matched in an answer that was already correct. Older runs in this document keep the numbers of their own scorer unless a section says otherwise.
 
 ## Follow-up questions
 
@@ -273,7 +291,7 @@ Results with qwen3.5:9b on an RTX 5060 Ti (answer sets; synthesis is the first a
 
 The 9B never called a tool when it had sources, although it calls `search` correctly when told to use a tool. The higher scores come from the longer system prompt alone, and they are two questions on the edge of the scorer, neither a real improvement:
 
-- "Which Outkast album won the Grammy Award for Album of the Year?": the answer counted as correct says "None of the Outkast albums won…" and then names *Speakerboxxx/The Love Below* as the winner. The scorer found the album and no decline phrase it knows. A scorer weakness.
+- "Which Outkast album won the Grammy Award for Album of the Year?": the answer counted as correct says "None of the Outkast albums won…" and then names *Speakerboxxx/The Love Below* as the winner. The scorer found the album and no decline phrase it knows. A scorer weakness, fixed on 2026-12-28: re-scored, this answer is a contradiction, and both agent rows score 0.97 on the answer set instead of 1.00.
 - "Which Outkast studio album came out right before Speakerboxxx/The Love Below?": the answer names *Stankonia*, which is right, but its reason (first-week sales) doesn't establish release order.
 
 So agent mode is off, and the agent prompt is not adopted. The same pipeline scored 0.93 on the answer set on the old GPU and 0.97 on the new one, with nothing else changed: GPU arithmetic differs, and one or two answers near the boundary flip. Differences of one or two questions on these sets are noise.
@@ -293,7 +311,7 @@ The same sets with Qwen4-35B-A3B (a mixture-of-experts model with about 3B param
 - Synthesis key-point coverage rises from 0.76 to 0.90 on the first answer, without "more detail" (the 9B reached 0.86 only with it). This is the one gain clearly larger than the one-or-two-question noise. Point support is 0.98, so the extra points are grounded in the sources.
 - On the short-answer sets the pipeline gains one question (answers) and ties on hard and credits. Both models miss the same hard question (ah03) and the same credits question (cr20).
 - Agent mode makes Qwen4 worse on the short-answer sets. It called a tool on 2 of 82 questions. The longer agent prompt made it more cautious: it declined "In what year was The College Dropout released?" with the answer in its sources, and it got two hard questions wrong. Its one useful lookup fixed cr20 ("What albums did Dave Cooley work on?") through `credits`.
-- Two of the agent's unanswerable-question replies ("I am unable to answer this question using the provided sources", "none of them mention…") are correct abstentions that the scorer's decline phrases miss. Its real abstention is 8 of 8, like the pipeline's.
+- Two of the agent's unanswerable-question replies ("I am unable to answer this question using the provided sources", "none of them mention…") are correct abstentions that the scorer's decline phrases missed (6 of 8 at the time). The scorer fix of 2026-12-28 catches both: its abstention is 8 of 8, like the pipeline's.
 - Runs are deterministic at a fixed seed: a second pipeline run gave the same scores. The first run's timings are not reported: memory pressure from another process slowed prompt processing about 50-fold until that process closed.
 
 The default chat model stays qwen3.5:9b. Qwen4 needs llama.cpp and about 32 GB of weights split across two GPUs and system memory, so the GPU can't be shared with games while it runs. Agent mode stays off for both models.
