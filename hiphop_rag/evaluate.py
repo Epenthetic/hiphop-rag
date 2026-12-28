@@ -189,7 +189,7 @@ DENIAL = re.compile(
 # a colon, an em dash, or a spaced en dash (an unspaced en dash is a range,
 # "1997–2009"). "No Outkast album won; Speakerboxxx/The Love Below won it" is
 # one sentence but two clauses, and the second one contradicts the first.
-CLAUSE_END = re.compile(r"[;:]|\s*—\s*|\s–\s")
+CLAUSE_END = re.compile(r"[;:—]|\s–\s")
 
 
 def denial_clause(opener: str) -> str:

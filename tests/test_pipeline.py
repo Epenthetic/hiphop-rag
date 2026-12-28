@@ -612,6 +612,19 @@ def test_check_answer_contradiction_after_a_clause_break_in_the_opening_sentence
         assert r["contradiction"] and not r["correct"], sep
 
 
+def test_check_answer_clause_search_is_linear_on_long_whitespace():
+    import time
+    from hiphop_rag.evaluate import check_answer
+    # a denial opener followed by a long whitespace run with no clause break: a
+    # pattern with \s* around the em dash backtracks quadratically here
+    text = "No Outkast album won Album of the Year" + " " * 200_000 + \
+        ". Speakerboxxx/The Love Below won it [1]."
+    start = time.perf_counter()
+    r = check_answer(text, OUTKAST_SRC, ["Speakerboxxx/The Love Below"], "all")
+    assert time.perf_counter() - start < 2
+    assert r["contradiction"] and not r["correct"] and not r["refused"]
+
+
 def test_check_answer_flags_the_documented_false_positive():
     from hiphop_rag.evaluate import check_answer
     # a true denial followed by the answer: flagged so it gets read (docs, docstring)
