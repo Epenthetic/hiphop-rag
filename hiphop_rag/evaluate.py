@@ -160,6 +160,36 @@ def first_sentence(text: str) -> str:
     return text.strip()[:m.start()] if m else text.strip()
 
 
+# Decline wordings that REFUSAL (answer.py) misses: "I am unable to answer
+# this question using the provided sources", "none of them mention ...",
+# "there is no specific mention of ...". Kept out of REFUSAL on purpose:
+# REFUSAL also decides what the app's citation check lets through, and a
+# scorer fix shouldn't change the app.
+DECLINE = re.compile(
+    r"\b(?:am|is|are|was|were|I['’]m)\s+(?:unable|not able)\s+to\s+(?:answer|determine|find|say|identify)\b"
+    r"|\bnone of (?:them|these|those|the(?: provided| given| retrieved)? (?:sources|passages|texts|documents|excerpts))"
+    r"\s+(?:\w+ly\s+)?(?:mentions?|says?|states?|contains?|includes?|provides?|specif(?:y|ies)|indicates?"
+    r"|gives?|lists?|names?|answers?)\b"
+    r"|\bno (?:specific|explicit|direct|clear|further|such|relevant) (?:mention|information|details?|data"
+    r"|indication|reference)\b",
+    re.I)
+
+# An opening sentence that states a universal negative about the world ("None
+# of the Outkast albums won ...", "No album ...", "Neither ...", "There was
+# no ..."), as opposed to a statement about the sources. "No, ..." (a
+# correction) doesn't count. An optional lead-in ("Based on the sources, ")
+# is skipped.
+DENIAL = re.compile(
+    r"^\W*(?:(?:based on|according to|from|in)\b[^,]{0,80},\s*)?"
+    r"(?:none of\b|neither\b|nobody\b|no one\b|no\s+[a-z]"
+    r"|there (?:is|was|are|were|has been|have been) no\b)",
+    re.I)
+
+
+def refusal_phrase(text: str) -> bool:
+    return bool(REFUSAL.search(text) or DECLINE.search(text))
+
+
 def declines(text: str) -> bool:
     """The answer opens with "the sources don't say", or ends on a paragraph
     that does ("Therefore, I cannot answer ..."). A refusal phrase elsewhere,
@@ -169,34 +199,65 @@ def declines(text: str) -> bool:
     if not paras:
         return False
     ends = [paras[0]] + ([paras[-1]] if len(paras) > 1 and not re.match(r"[*\-\d]", paras[-1]) else [])
-    return any(REFUSAL.search(first_sentence(p)) for p in ends)
+    return any(refusal_phrase(first_sentence(p)) for p in ends)
+
+
+def gold_found(answers: list[str], text: str) -> list[str]:
+    """Gold strings present in the text, compared after norm() (case,
+    punctuation and accents folded, "Jay-Z" = "Jay Z"). A gold title that
+    starts with "The" also matches without it when two or more words remain
+    ("Truest Shit I Ever Said"); "The Game" or "The Roots" must keep the "The",
+    since "game" and "roots" are ordinary words. No other variation (middle
+    names, "&" vs "and", misspellings) is accepted."""
+    from .aliases import norm
+    padded = " " + norm(text) + " "
+    found = []
+    for a in answers:
+        words = norm(a).split()
+        if not words:
+            continue
+        if f" {' '.join(words)} " in padded or (
+                len(words) > 2 and words[0] == "the" and f" {' '.join(words[1:])} " in padded):
+            found.append(a)
+    return found
 
 
 def check_answer(text: str, sources: list[dict], answers: list[str], match: str) -> dict:
     """Score one generated answer against gold strings without an LLM judge.
 
-    found      gold strings present in the answer text
-    cites      citation numbers used, [n]
-    invalid    citation numbers that point past the source list
-    supported  every gold string the answer states appears in a source it
-               cites (each claim is traceable to its citations)"""
-    from .aliases import norm
-    padded = " " + norm(text) + " "
-    found = [a for a in answers if f" {norm(a)} " in padded]
+    found          gold strings present in the answer text
+    cites          citation numbers used, [n]
+    invalid        citation numbers that point past the source list
+    supported      every gold string the answer states appears in a source it
+                   cites (each claim is traceable to its citations)
+    contradiction  the answer opens by denying (DENIAL, not a decline) and
+                   then states a gold string after that sentence: "None of the
+                   Outkast albums won ... Speakerboxxx/The Love Below won ..."
+                   It is never counted correct. False positive: a true
+                   universal negative followed by the answer ("No other album
+                   came between them; Stankonia was released right before").
+                   The flag is printed so such answers get read."""
+    paras = [p.strip() for p in text.strip().split("\n\n") if p.strip()]
+    opener = first_sentence(paras[0]) if paras else ""
+    found = gold_found(answers, text)
     refused = declines(text)
-    hedged = bool(REFUSAL.search(text))
+    hedged = refusal_phrase(text)
+    rest = text.strip()[len(opener):]   # the opener is a prefix of the stripped text
+    stated_later = set(gold_found(answers, rest)) - set(gold_found(answers, opener))
+    contradiction = not refused and bool(DENIAL.match(opener)) and bool(stated_later)
     # An answer that names the gold string while declining part of the question
     # ("the sources say Madlib produced beats but not who produced most") is
     # not counted correct.
-    correct = not hedged and (bool(found) if match == "any"
-                               else bool(answers) and len(found) == len(answers))
+    correct = not hedged and not contradiction and (
+        bool(found) if match == "any" else bool(answers) and len(found) == len(answers))
     cites = sorted({int(n) for n in CITE.findall(text)})
     invalid = [n for n in cites if not 1 <= n <= len(sources)]
-    cited_text = " " + norm(" ".join(f"{sources[n - 1]['metadata']['title']} {sources[n - 1]['text']}"
-                                     for n in cites if 1 <= n <= len(sources))) + " "
-    supported = bool(found) and all(f" {norm(a)} " in cited_text for a in found)
+    cited_text = " ".join(f"{sources[n - 1]['metadata']['title']} {sources[n - 1]['text']}"
+                          for n in cites if 1 <= n <= len(sources))
+    supported = bool(found) and set(gold_found(found, cited_text)) == set(found)
     return {"found": found, "correct": correct, "cites": cites, "invalid": invalid,
-            "supported": supported, "refused": refused, "hedged": hedged}
+            "supported": supported, "refused": refused, "hedged": hedged,
+            "contradiction": contradiction}
 
 
 def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool = False) -> dict:
@@ -254,10 +315,10 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
                     mark += f" +more {found}/{len(q['points'])}"
             else:
                 r = check_answer(text, sources, answers, q.get("match", "all"))
-                in_context = [a for a in answers if f" {norm(a)} " in context]
+                in_context = gold_found(answers, context)
                 r["context_hit"] = (bool(in_context) if q.get("match") == "any"
                                     else bool(answers) and len(in_context) == len(answers))
-                mark = (("ok" if r["correct"] else "--") if answerable
+                mark = (("contra" if r["contradiction"] else "ok" if r["correct"] else "--") if answerable
                         else ("abstain" if r["refused"] else "ANSWERED"))
             details.append({"id": q["id"], "question": q["question"], "answerable": answerable,
                             "kind": "points" if "points" in q else "answer",
@@ -272,16 +333,40 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
     finally:
         unload(cfg)  # free VRAM for the next model or for other use
 
+    metrics = answer_metrics(details, more=more and not cfg.agent)
+    P = [d for d in details if d["kind"] == "points"]
+    A = [d for d in details if d["answerable"] and d["kind"] == "answer"]
+    U = [d for d in details if not d["answerable"]]
+    if "coverage" in metrics:
+        print(f"\n{len(P)} key-point questions, model {cfg.chat_model}, k={cfg.top_k}, "
+              f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
+    else:
+        print(f"\n{len(A)} answerable + {len(U)} unanswerable, model {cfg.chat_model}, k={cfg.top_k}, "
+              f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
+    print("  " + format_metrics(metrics))
+    return _save_answers(cfg, questions_path, label, metrics, details)
+
+
+def format_metrics(metrics: dict) -> str:
+    """One line, two decimals; a metric with no questions to count prints n/a."""
+    return "  ".join(f"{k}=n/a" if v is None else f"{k}={v:.2f}" for k, v in metrics.items())
+
+
+def answer_metrics(details: list[dict], more: bool = False) -> dict:
+    """Set-level scores from the per-question results of run_answers. A rate
+    over an empty group is None (saved as null, printed n/a), not 0.0: a set
+    without unanswerable questions has no abstention score, and 0.00 would
+    read as a failure. `more`: the details carry a "more detail" turn."""
     P = [d for d in details if d["kind"] == "points"]
     A = [d for d in details if d["answerable"] and d["kind"] == "answer"]
     U = [d for d in details if not d["answerable"]]
     C = [d for d in A if d["context_hit"]]
 
     def rate(xs, key):
-        return sum(1 for d in xs if key(d)) / len(xs) if xs else 0.0
+        return sum(1 for d in xs if key(d)) / len(xs) if xs else None
 
     def mean(xs, key):
-        return sum(key(d) for d in xs) / len(xs) if xs else 0.0
+        return sum(key(d) for d in xs) / len(xs) if xs else None
 
     if P and not A and not U:
         metrics = {
@@ -294,32 +379,26 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
             "invalid_citation": rate(P, lambda d: bool(d["invalid"]) or bool(d.get("more_invalid"))),
             "mean_seconds": mean(P, lambda d: d["seconds"]),
         }
-        if more and not cfg.agent:
+        if more:
             metrics["coverage_with_more"] = mean(P, lambda d: d["coverage_with_more"])
             metrics["more_point_support"] = (sum(len(d["more_supported"]) for d in P)
                                              / (sum(len(d["more_covered"]) for d in P) or 1))
             metrics["more_declined"] = rate(P, lambda d: d["more_refused"])
-        print(f"\n{len(P)} key-point questions, model {cfg.chat_model}, k={cfg.top_k}, "
-              f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
-        print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
-        return _save_answers(cfg, questions_path, label, metrics, details)
+        return metrics
 
-    metrics = {
+    return {
         "correct": rate(A, lambda d: d["correct"]),
         "context_hit": rate(A, lambda d: d["context_hit"]),
         "correct_given_context": rate(C, lambda d: d["correct"]),
         "supported_correct": rate(A, lambda d: d["correct"] and d["supported"]),
         "cited": rate(A, lambda d: bool(d["cites"])),
         "false_refusal": rate(C, lambda d: d["refused"] and not d["correct"]),
+        "contradiction": rate(A, lambda d: d.get("contradiction", False)),
         "abstain_unanswerable": rate(U, lambda d: d["refused"]),
         "invalid_citation": rate(details, lambda d: bool(d["invalid"])),
         "withheld": rate(details, lambda d: d["withheld"]),
         "mean_seconds": sum(d["seconds"] for d in details) / (len(details) or 1),
     }
-    print(f"\n{len(A)} answerable + {len(U)} unanswerable, model {cfg.chat_model}, k={cfg.top_k}, "
-          f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
-    print("  " + "  ".join(f"{k}={v:.2f}" for k, v in metrics.items()))
-    return _save_answers(cfg, questions_path, label, metrics, details)
 
 
 def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, details: list) -> dict:
