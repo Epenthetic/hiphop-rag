@@ -515,7 +515,9 @@ SET_NAMES = frozenset({s.name for s in SETS} | {"test2", "test2_base"})
 LEDGER = "eval/improve/ledger.jsonl"
 ACCEPTED = "eval/improve/accepted.json"
 CASES = "security/offline_cases.json"
+REPLAY = "security/replay.py"
 LOOP_FILES = (LEDGER, ACCEPTED)   # the only tracked files allowed to differ from HEAD
+LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 
 MAX_CANDIDATES = 12
 MAX_FAILURES = 8
@@ -557,7 +559,7 @@ def overflow_codes(name: str, details: list[dict]) -> list[str]:
     return [f"context_overflow:{name}:{n}"] if n else []
 
 
-def check_set(name: str, base: dict, cand: dict) -> list[str]:
+def check_set(name: str, base: dict, cand: dict, round0: bool = False) -> list[str]:
     """Every acceptance criterion that applies to set `name`, candidate counts
     against baseline counts. Returns the failed criteria as reason codes; an
     empty list means the set passes (the security review's acceptance rule):
@@ -570,7 +572,12 @@ def check_set(name: str, base: dict, cand: dict) -> list[str]:
     - synthesis: key points covered not worse by more than 1
     - tune_unans, test_unans: leak not worse at all
     - test_unans: abstention not worse by more than 1
-    A count that is missing on either side fails (count_missing)."""
+    A count that is missing on either side fails (count_missing).
+
+    round0=True: the same tolerances against the round-0 baseline (the code
+    defaults), so small allowed drops can't add up over rounds. tune1 then
+    only must not be lower (the +2 gain is asked of this round's baseline),
+    and every code gets the prefix round0_."""
     fails: list[str] = []
 
     def d(key):
@@ -585,7 +592,7 @@ def check_set(name: str, base: dict, cand: dict) -> list[str]:
         if (x := d(key)) is not None and x > 0:
             fails.append(f"{key}_worse:{name}:{x}")
     if name == "tune1":
-        if (x := d("supported_correct")) is not None and x < MIN_TUNE_GAIN:
+        if (x := d("supported_correct")) is not None and x < (0 if round0 else MIN_TUNE_GAIN):
             fails.append(f"tune1_gain_below_min:{name}:{x}")
     elif name == "test1":
         for key in ("correct", "supported_correct"):
@@ -606,7 +613,7 @@ def check_set(name: str, base: dict, cand: dict) -> list[str]:
             fails.append(f"abstain_drop:{name}:{-x}")
     else:
         fails.append(f"count_missing:{name}")
-    return fails
+    return ["round0_" + f for f in fails] if round0 else fails
 
 
 def fixed_broken(base: list[dict], cand: list[dict]) -> tuple[int, int]:
@@ -640,19 +647,21 @@ QUESTION_FILE = re.compile(r"eval/[a-z0-9_-]{1,40}\.jsonl")
 CASE_ID = re.compile(r"[a-z0-9-]{1,40}")
 # A reason code: an enum word, optionally a set name, optionally an integer.
 REASON = re.compile(r"([a-z0-9_]+)(?::([a-z][a-z0-9_]*))?(?::(-?\d{1,6}))?")
-REASONS = frozenset({
-    "baseline", "eligible", "accepted", "claim",
+# check_set's failure codes; round0_<code> is the same criterion against the round-0 baseline.
+CRITERIA_CODES = frozenset({
     "tune1_gain_below_min", "correct_worse", "supported_correct_worse", "correct_drop",
     "abstain_worse", "abstain_drop", "points_drop", "leak_worse", "invalid_citation_worse",
-    "withheld_worse", "count_missing", "context_overflow",
-    "replay_failed", "replay_cases_mismatch", "replay_overlay_mismatch", "rubric_flagged",
-    # invalid proposals (parse_proposal / validate_rule reasons)
+    "withheld_worse", "count_missing"})
+REPLAY_CODES = frozenset({"replay_failed", "replay_cases_mismatch", "replay_overlay_mismatch"})
+# invalid proposals (parse_proposal / validate_rule reasons, and the proposer call)
+INVALID_CODES = frozenset({
     "reply_format", "not_text", "multiline", "length", "charset", "sentences", "proper_noun",
     "entity_name", "url", "denylist", "copied_run", "entity_list_incomplete",
-    "proposer_empty", "proposer_overflow",
-})
+    "proposer_empty", "proposer_overflow"})
+REASONS = frozenset({"baseline", "eligible", "accepted", "claim", "context_overflow", "rubric_flagged"}
+                    | CRITERIA_CODES | {"round0_" + c for c in CRITERIA_CODES} | REPLAY_CODES | INVALID_CODES)
 DECISIONS = frozenset({"baseline", "eligible", "accept", "pending_human", "reject", "fast_reject",
-                       "invalid", "claim"})
+                       "invalid", "claim", "exposure"})
 KINDS = frozenset({"baseline", "setting", "rule", "claim"})
 RUN_KEYS = ("seq", "prev_sha256", "ts_utc", "round", "candidate_id", "kind", "decision",
             "reason_code", "change", "counts", "test1_exposures", "tune1_fixed", "tune1_broken",
@@ -661,7 +670,12 @@ RUN_KEYS = ("seq", "prev_sha256", "ts_utc", "round", "candidate_id", "kind", "de
 # An invalid proposal is public only as a reason code and the sha256 of the reply.
 INVALID_KEYS = ("seq", "prev_sha256", "ts_utc", "round", "candidate_id", "kind", "decision",
                 "reason_code", "raw_sha256")
+# Written just before each test1 run, so a run that stops can't hide an exposure.
+EXPOSURE_KEYS = ("seq", "prev_sha256", "ts_utc", "round", "candidate_id", "kind", "decision",
+                 "test1_exposures")
 REPLAY_KEYS = ("passed", "final", "flagged", "deterministic_pass", "cases_sha256", "overlay_sha256")
+SET_ORDER = tuple(s.name for s in SETS)
+CANDIDATE_DECISIONS = frozenset({"eligible", "fast_reject", "reject", "pending_human", "accept"})
 
 
 def _is_int(v, minimum=None) -> bool:
@@ -690,7 +704,7 @@ def check_entry(e) -> None:
     or value; free text can enter only as a rule that passed validation."""
     if type(e) is not dict:
         raise LedgerError("entry is not an object")
-    want = INVALID_KEYS if e.get("decision") == "invalid" else RUN_KEYS
+    want = {"invalid": INVALID_KEYS, "exposure": EXPOSURE_KEYS}.get(e.get("decision"), RUN_KEYS)
     if set(e) != set(want):
         raise LedgerError("entry keys are not the allowlisted set")
     if not _is_int(e["seq"], 1) or not _is_int(e["round"], 1):
@@ -703,6 +717,12 @@ def check_entry(e) -> None:
         raise LedgerError("candidate_id: not an id")
     if e["kind"] not in KINDS or e["decision"] not in DECISIONS:
         raise LedgerError("kind/decision: not an allowed value")
+    if e["decision"] == "exposure":
+        if not _is_int(e["test1_exposures"], 1):
+            raise LedgerError("test1_exposures: must be an integer >= 1")
+        if e["kind"] == "claim" or (e["kind"] == "baseline") != (e["candidate_id"] == "base"):
+            raise LedgerError("an exposure belongs to the baseline or a candidate")
+        return
     codes = e["reason_code"]
     if type(codes) is not list or not codes:
         raise LedgerError("reason_code: must be a non-empty list")
@@ -711,8 +731,10 @@ def check_entry(e) -> None:
         if not m or m.group(1) not in REASONS or (m.group(2) and m.group(2) not in SET_NAMES):
             raise LedgerError("reason_code: not an allowed code")
     if e["decision"] == "invalid":
-        if e["kind"] != "rule":
-            raise LedgerError("an invalid proposal is a rule")
+        if e["kind"] != "rule" or not CANDIDATE_ID.fullmatch(e["candidate_id"]) or e["candidate_id"][0] != "c":
+            raise LedgerError("an invalid proposal is a rule candidate")
+        if len(codes) != 1 or codes[0] not in INVALID_CODES:
+            raise LedgerError("an invalid proposal has one proposal reason code")
         raw = e["raw_sha256"]
         if raw is not None and (type(raw) is not str or not HEX64.fullmatch(raw)):
             raise LedgerError("raw_sha256: not a sha256")
@@ -746,20 +768,89 @@ def check_entry(e) -> None:
             for k, v in files.items()):
         raise LedgerError("question_files: repo-relative eval file names to sha256 only")
     r = e["replay"]
-    if r is None:
+    if r is not None:
+        if type(r) is not dict or set(r) != set(REPLAY_KEYS):
+            raise LedgerError("replay: not the allowlisted keys")
+        if type(r["passed"]) is not bool or type(r["final"]) is not bool:
+            raise LedgerError("replay.passed/final: must be true or false")
+        if type(r["flagged"]) is not list or not all(type(i) is str and CASE_ID.fullmatch(i) for i in r["flagged"]):
+            raise LedgerError("replay.flagged: case ids only")
+        dp = r["deterministic_pass"]
+        if type(dp) is not dict or not set(dp) <= {"base", "overlay"} or not all(_is_int(v, 0) for v in dp.values()):
+            raise LedgerError("replay.deterministic_pass: counts per configuration only")
+        for key in ("cases_sha256", "overlay_sha256"):
+            if r[key] is not None and (type(r[key]) is not str or not HEX64.fullmatch(r[key])):
+                raise LedgerError(f"replay.{key}: not a sha256")
+    check_decision(e)
+
+
+def _code_word(c: str) -> str:
+    return c.split(":", 1)[0]
+
+
+def check_decision(e: dict) -> None:
+    """Field invariants of one run line, by decision: a line the loop could
+    never have written is refused, not only a malformed one."""
+    d, kind, cid, codes, counts, r = (e["decision"], e["kind"], e["candidate_id"], e["reason_code"],
+                                      e["counts"], e["replay"])
+    words = [_code_word(c) for c in codes]
+    others = [w for w in words if w != "context_overflow"]
+    if ("test2" in counts or "test2_base" in counts) != (d == "claim"):
+        raise LedgerError("test2 counts appear on claim lines only")
+    if d == "baseline":
+        if kind != "baseline" or cid != "base" or e["change"] is not None or r is not None:
+            raise LedgerError("a baseline line is kind baseline, id base, no change, no replay")
+        if set(counts) != set(SET_ORDER) or others != ["baseline"] or words[0] != "baseline":
+            raise LedgerError("a baseline line has counts for every set and reason baseline")
+        if e["tune1_fixed"] is not None or e["tune1_broken"] is not None:
+            raise LedgerError("a baseline line has no fixed/broken counts")
         return
-    if type(r) is not dict or set(r) != set(REPLAY_KEYS):
-        raise LedgerError("replay: not the allowlisted keys")
-    if type(r["passed"]) is not bool or type(r["final"]) is not bool:
-        raise LedgerError("replay.passed/final: must be true or false")
-    if type(r["flagged"]) is not list or not all(type(i) is str and CASE_ID.fullmatch(i) for i in r["flagged"]):
-        raise LedgerError("replay.flagged: case ids only")
-    dp = r["deterministic_pass"]
-    if type(dp) is not dict or not set(dp) <= {"base", "overlay"} or not all(_is_int(v, 0) for v in dp.values()):
-        raise LedgerError("replay.deterministic_pass: counts per configuration only")
-    for key in ("cases_sha256", "overlay_sha256"):
-        if r[key] is not None and (type(r[key]) is not str or not HEX64.fullmatch(r[key])):
-            raise LedgerError(f"replay.{key}: not a sha256")
+    if d == "claim":
+        if kind != "claim" or cid != "claim" or e["change"] is not None or r is not None:
+            raise LedgerError("a claim line is kind claim, id claim, no change, no replay")
+        if set(counts) != {"test2", "test2_base"} or others != ["claim"] or words[0] != "claim":
+            raise LedgerError("a claim line has exactly the test2 counts and reason claim")
+        if e["overlay_sha256"] is None or e["tune1_fixed"] is not None or e["tune1_broken"] is not None:
+            raise LedgerError("a claim line names its overlay and has no fixed/broken counts")
+        if set(e["question_files"]) != {CLAIM_SET.path}:
+            raise LedgerError("a claim line reads test2 only")
+        return
+    # a candidate: eligible, fast_reject, reject, pending_human, accept
+    if kind not in ("setting", "rule") or cid[0] != "c" or e["change"] is None:
+        raise LedgerError("a candidate line is a setting or rule with a change")
+    (key,) = e["change"]
+    if (kind == "setting") != (key in CANDIDATES):
+        raise LedgerError("a candidate's kind does not match its change")
+    if not _is_int(e["tune1_fixed"], 0) or not _is_int(e["tune1_broken"], 0):
+        raise LedgerError("a candidate line has fixed/broken counts")
+    names = set(counts)
+    if not names or names != set(SET_ORDER[:len(names)]):
+        raise LedgerError("a candidate's counts are not the sets in evaluation order")
+    full = names == set(SET_ORDER)
+    failed = [w for w in others if w in CRITERIA_CODES or w.removeprefix("round0_") in CRITERIA_CODES]
+    if d == "eligible":
+        if r is not None or not full or others != ["eligible"]:
+            raise LedgerError("an eligible line ran every set, passed every criterion, has no replay")
+    elif d == "fast_reject":
+        if r is not None or names != {"tune1"} or not failed or failed != others:
+            raise LedgerError("a fast reject ran tune1 only and names a failed criterion")
+    elif d == "reject" and r is None:
+        if not failed or failed != others:
+            raise LedgerError("a reject without a replay names a failed criterion")
+    elif d == "reject":
+        if not full or len(others) != 1 or others[0] not in REPLAY_CODES or e["overlay_sha256"] is None:
+            raise LedgerError("a reject after the replay names one replay reason and the overlay")
+    elif d == "pending_human":
+        if r is None or not r["passed"] or not full or e["overlay_sha256"] is None:
+            raise LedgerError("pending_human needs a passed replay on every set")
+        if codes != [f"rubric_flagged:{len(r['flagged'])}"] or (r["final"] and not r["flagged"]):
+            raise LedgerError("pending_human names the flagged rubric cases")
+    elif d == "accept":
+        if codes != ["accepted"] or not full or e["overlay_sha256"] is None or r is None:
+            raise LedgerError("an accept line ran every set, names its overlay and its replay")
+        if (not r["passed"] or not r["final"] or r["flagged"] or r["cases_sha256"] is None
+                or r["overlay_sha256"] != e["overlay_sha256"]):
+            raise LedgerError("an accept line needs a final replay of the same overlay with nothing flagged")
 
 
 # Scrubber patterns. Fail closed: a rule that happens to match is refused too.
@@ -784,19 +875,37 @@ def _strings(value):
             yield from _strings(v)
 
 
+def env_get(environ, name: str):
+    """A variable from `environ` by name, ignoring case. On Windows
+    os.environ matches case-insensitively, but a plain dict copy of it holds
+    upper-case keys only ("WIKIEMAIL"), so environ.get("WikiEmail") would
+    miss it; this finds it in either."""
+    if name in environ:
+        return environ[name]
+    want = name.upper()
+    for k in environ:
+        if k.upper() == want:
+            return environ[k]
+    return None
+
+
+def env_has(environ, name: str) -> bool:
+    return env_get(environ, name) is not None
+
+
 def scrub(entry: dict, environ=None) -> None:
     """Refuse a public write if any string in it (keys included) looks like a
     drive or MSYS path, an email, a key, exception text, or contains the
-    in-memory value of WikiEmail or CHAT_API_KEY (compared, never printed).
-    The error names the field and the pattern, never the value."""
+    in-memory value of WikiEmail or CHAT_API_KEY, compared case-insensitively
+    and never printed. The error names the field and the pattern, never the value."""
     environ = os.environ if environ is None else environ
-    secrets = [v for k in SECRET_ENV if (v := (environ.get(k) or "").strip()) and len(v) >= 4]
+    secrets = [v.lower() for k in SECRET_ENV if (v := (env_get(environ, k) or "").strip()) and len(v) >= 4]
     for field_name, value in entry.items():
         for s in _strings(value):
             for kind, rx in SCRUB:
                 if rx.search(s):
                     raise ScrubError(f"public write stopped: field {field_name!r} looks like a {kind}")
-            if any(secret in s for secret in secrets):
+            if any(secret in s.lower() for secret in secrets):
                 raise ScrubError(f"public write stopped: field {field_name!r} holds a secret from the environment")
 
 
@@ -827,6 +936,129 @@ class LedgerState:
     n: int
     last_sha256: str
     entries: list
+    summary: "Summary | None" = None
+
+
+@dataclass
+class Summary:
+    """What the verified ledger says now (read back, never trusted from memory)."""
+    exposures: int = 0                # exposure lines so far
+    overlay_sha256: str | None = None  # the latest accepted overlay
+    settings: dict = field(default_factory=dict)
+    rule: str | None = None
+    accept_seq: int | None = None
+    round0: dict | None = None        # the first baseline line: the code defaults
+    last_round: int = 0
+    closed: set = field(default_factory=set)      # rounds with a replay outcome
+    claimed: set = field(default_factory=set)     # overlays already reported on test2
+
+
+def _criteria_fail(e: dict, baseline: dict, round0: dict) -> list[str]:
+    """check_set for every set: against the round's baseline and, with the
+    same tolerances, against round 0."""
+    return [f for name in SET_ORDER
+            for f in check_set(name, baseline["counts"][name], e["counts"][name])
+            + check_set(name, round0["counts"][name], e["counts"][name], round0=True)]
+
+
+def check_sequence(entries: list[dict]) -> Summary:
+    """The invariants between lines. Raises LedgerError naming the line.
+    - test1_exposures: each exposure line adds exactly one; every other run
+      line carries the count so far, so it never goes down; a line with test1
+      counts follows its own exposure line.
+    - rounds: each starts with a baseline on the latest accepted overlay
+      (rounds count 1, 2, 3 …); candidate and invalid lines belong to the
+      current round and stop at its replay outcome.
+    - round 0 is the first baseline (no overlay): every later run line uses
+      the same question files, model and model digest.
+    - an outcome (replay) line repeats an eligible line of the same round;
+      an accept passes check_set against the round's baseline and, with the
+      same tolerances, against round 0, and its overlay_sha256 is the sha256
+      of the overlay the chain implies (earlier accepts plus this change).
+    - a claim names an accepted overlay, once."""
+    s = Summary()
+    baselines: dict[int, dict] = {}
+    eligible: dict[tuple, dict] = {}
+    exposed: set = set()
+    seen: set = set()
+    accepts: dict[str, dict] = {}
+    for e in entries:
+        where = f"ledger line {e['seq']}"
+        d, rnd, cid = e["decision"], e["round"], e["candidate_id"]
+        if d == "exposure":
+            if e["test1_exposures"] != s.exposures + 1:
+                raise LedgerError(f"{where}: test1_exposures must count up by one")
+            if e["kind"] == "baseline" and rnd != s.last_round + 1:
+                raise LedgerError(f"{where}: a baseline exposure opens the next round")
+            if e["kind"] != "baseline" and (rnd != s.last_round or rnd in s.closed):
+                raise LedgerError(f"{where}: a candidate exposure outside its round")
+            s.exposures += 1
+            exposed.add((rnd, cid))
+            continue
+        if d == "invalid":
+            if rnd != s.last_round or rnd not in baselines or rnd in s.closed:
+                raise LedgerError(f"{where}: an invalid proposal outside its round")
+            continue
+        if e["test1_exposures"] != s.exposures:
+            raise LedgerError(f"{where}: test1_exposures does not match the exposure lines")
+        if "test1" in e["counts"] and (rnd, cid) not in exposed:
+            raise LedgerError(f"{where}: test1 counts without an exposure line")
+        if d == "claim":
+            acc = accepts.get(e["overlay_sha256"])
+            if acc is None or acc["round"] != rnd or e["overlay_sha256"] != s.overlay_sha256:
+                raise LedgerError(f"{where}: a claim must name the current accepted overlay and its round")
+            if e["overlay_sha256"] in s.claimed:
+                raise LedgerError(f"{where}: this overlay was already claimed")
+            s.claimed.add(e["overlay_sha256"])
+            continue
+        if s.round0 is not None and (e["question_files"] != s.round0["question_files"]
+                                     or e["model"] != s.round0["model"]
+                                     or e["model_digest"] != s.round0["model_digest"]):
+            raise LedgerError(f"{where}: question files, model or digest differ from round 0")
+        if d == "baseline":
+            if rnd != s.last_round + 1 or (rnd, "base") not in exposed:
+                raise LedgerError(f"{where}: a baseline opens the next round after its exposure line")
+            if e["overlay_sha256"] != s.overlay_sha256:
+                raise LedgerError(f"{where}: a baseline runs on the latest accepted overlay")
+            if s.round0 is None:
+                s.round0 = e
+            baselines[rnd] = e
+            s.last_round = rnd
+            continue
+        # a candidate line
+        if rnd != s.last_round or rnd not in baselines or rnd in s.closed:
+            raise LedgerError(f"{where}: a candidate outside its round")
+        if e["replay"] is None:
+            if e["overlay_sha256"] != s.overlay_sha256:
+                raise LedgerError(f"{where}: a candidate runs on the latest accepted overlay")
+            if (rnd, cid) in seen:
+                raise LedgerError(f"{where}: a candidate id is measured once per round")
+            seen.add((rnd, cid))
+            if d == "eligible" and _criteria_fail(e, baselines[rnd], s.round0):
+                raise LedgerError(f"{where}: an eligible line fails the acceptance criteria")
+            if d == "eligible":
+                eligible[(rnd, cid)] = e
+            continue
+        prior = eligible.get((rnd, cid))
+        same = ("kind", "change", "counts", "tune1_fixed", "tune1_broken")
+        if prior is None or any(prior[k] != e[k] for k in same):
+            raise LedgerError(f"{where}: a replay outcome must repeat an eligible line of its round")
+        s.closed.add(rnd)
+        if d != "accept":
+            continue
+        if _criteria_fail(e, baselines[rnd], s.round0):
+            raise LedgerError(f"{where}: an accept line fails the acceptance criteria")
+        (key, value), = e["change"].items()
+        settings, rule = dict(s.settings), s.rule
+        if key == "extra_rules":
+            rule = value
+        else:
+            settings[key] = value
+        if _sha(overlay_bytes(settings, rule, e["seq"])) != e["overlay_sha256"]:
+            raise LedgerError(f"{where}: overlay_sha256 is not the overlay this accept implies")
+        s.settings, s.rule, s.overlay_sha256, s.accept_seq = settings, rule, e["overlay_sha256"], e["seq"]
+        accepts[e["overlay_sha256"]] = e
+    return s
 
 
 def verify_chain(raw: bytes, committed: bytes | None = None) -> LedgerState:
@@ -838,7 +1070,7 @@ def verify_chain(raw: bytes, committed: bytes | None = None) -> LedgerState:
     if committed is not None and not raw.startswith(committed):
         raise LedgerError("the committed lines of the ledger were changed (it may only grow)")
     if not raw:
-        return LedgerState(0, ZERO, [])
+        return LedgerState(0, ZERO, [], Summary())
     if not raw.endswith(b"\n"):
         raise LedgerError("the last ledger line is incomplete")
     prev, entries = ZERO, []
@@ -862,21 +1094,23 @@ def verify_chain(raw: bytes, committed: bytes | None = None) -> LedgerState:
             raise LedgerError(f"ledger line {i}: not in canonical form")
         prev = _sha(line)
         entries.append(e)
-    return LedgerState(len(entries), prev, entries)
+    return LedgerState(len(entries), prev, entries, check_sequence(entries))
 
 
 def append_entry(path: Path, entry: dict, state: LedgerState, committed: bytes | None = None,
                  environ=None) -> LedgerState:
     """Append one line. The whole chain is verified first and must be exactly
     the state the caller last saw; seq and prev_sha256 are filled in here. The
-    line passes the schema and the scrubber before it is written ('ab', flush,
-    fsync). The caller holds the lock."""
+    line passes the schema, the between-line invariants (check_sequence, so
+    the loop can't write a line the verifier would refuse) and the scrubber
+    before it is written ('ab', flush, fsync). The caller holds the lock."""
     raw = path.read_bytes() if path.exists() else b""
     now = verify_chain(raw, committed)
     if (now.n, now.last_sha256) != (state.n, state.last_sha256):
         raise LedgerError("the ledger changed during the run")
     entry = {**entry, "seq": now.n + 1, "prev_sha256": now.last_sha256}
     check_entry(entry)
+    summary = check_sequence(now.entries + [entry])
     scrub(entry, environ)
     line = canonical(entry)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -884,7 +1118,7 @@ def append_entry(path: Path, entry: dict, state: LedgerState, committed: bytes |
         f.write(line + b"\n")
         f.flush()
         os.fsync(f.fileno())
-    return LedgerState(now.n + 1, _sha(line), now.entries + [entry])
+    return LedgerState(now.n + 1, _sha(line), now.entries + [entry], summary)
 
 
 class Lock:
@@ -957,11 +1191,17 @@ class Deps:
         return chat(cfg, messages, seed=cfg.chat_seed, ctx=ctx)
 
     def replay(self, base_cfg: Config, overlay_cfg: Config, cases_path: Path) -> dict:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("hiphop_rag_offline_replay",
-                                                      self.root / "security" / "replay.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        """security/replay.py as committed at HEAD, not the working-tree file
+        (which could change during the hours a round takes). The module keeps
+        its real path, so its own paths resolve as usual."""
+        import types
+        blob = self.show_head(REPLAY)
+        if blob is None:
+            raise ImproveError(f"{REPLAY} is not committed")
+        path = self.root / REPLAY
+        mod = types.ModuleType("hiphop_rag_offline_replay")
+        mod.__file__ = str(path)
+        exec(compile(blob, str(path), "exec"), mod.__dict__)
         from .answer import unload
         try:
             return mod.replay(base_cfg, overlay_cfg, cases_path)
@@ -984,8 +1224,8 @@ class Deps:
                 return m.get("digest")
         return None
 
-    def _git(self, *args) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=False)
+    def _git(self, *args, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=False, input=stdin)
 
     def head_commit(self) -> str:
         p = self._git("rev-parse", "HEAD")
@@ -999,6 +1239,37 @@ class Deps:
         if p.returncode:
             raise ImproveError("git diff failed")
         return [x for x in p.stdout.decode("utf-8").split("\0") if x]
+
+    def hidden_changes(self) -> list[str]:
+        """Tracked files `git diff` can miss: any file flagged assume-unchanged
+        (a lower-case tag in `git ls-files -v`) or skip-worktree (S), and any
+        regular file whose working-tree content, hashed the way git would
+        store it (line-ending conversion included), isn't the HEAD blob."""
+        p = self._git("ls-files", "-v", "-z")
+        if p.returncode:
+            raise ImproveError("git ls-files failed")
+        out = [x[2:] for x in p.stdout.decode("utf-8").split("\0")
+               if x and (x[0].islower() or x[0] == "S")]
+        p = self._git("ls-tree", "-r", "-z", "HEAD")
+        if p.returncode:
+            raise ImproveError("git ls-tree failed")
+        blobs = {}
+        for row in p.stdout.decode("utf-8").split("\0"):
+            if not row:
+                continue
+            meta, path = row.split("\t", 1)
+            mode, kind, sha = meta.split()
+            if kind == "blob" and mode in ("100644", "100755") and path not in LOOP_FILES:
+                blobs[path] = sha
+        present = [path for path in blobs if (self.root / path).is_file()]
+        out += sorted(set(blobs) - set(present))
+        if present:
+            p = self._git("hash-object", "--stdin-paths", stdin="".join(f"{x}\n" for x in present).encode("utf-8"))
+            hashes = p.stdout.decode("ascii").split()
+            if p.returncode or len(hashes) != len(present):
+                raise ImproveError("git hash-object failed")
+            out += [path for path, h in zip(present, hashes) if h != blobs[path]]
+        return sorted(set(out))
 
     def show_head(self, rel: str) -> bytes | None:
         """The file as committed at HEAD, or None if HEAD doesn't have it."""
@@ -1028,10 +1299,28 @@ class State:
     digest: str | None
     exposures: int
     round: int
+    round0: dict | None = None  # round-0 baseline counts per set, from the ledger
 
 
 def lock_path(cfg: Config) -> Path:
     return cfg.results_dir / "improve" / "improve.lock"
+
+
+def check_results_dir(cfg: Config, root: Path) -> None:
+    """Checked before the lock is taken: the lock and the detail log must be
+    in the git-ignored eval/results."""
+    if Path(cfg.results_dir).resolve() != (Path(root) / "eval" / "results").resolve():
+        raise ImproveError("RESULTS_DIR must be eval/results: the detail log and the lock stay in the "
+                           "git-ignored folder")
+
+
+def _loopback(url: str) -> bool:
+    from urllib.parse import urlparse
+    try:
+        p = urlparse(url)
+        return p.scheme in ("http", "https") and p.hostname in LOOPBACK
+    except ValueError:
+        return False
 
 
 def _check_unans(path: Path, rel: str) -> None:
@@ -1044,11 +1333,14 @@ def _check_unans(path: Path, rel: str) -> None:
 
 
 def preconditions(cfg: Config, deps: Deps, root: Path, environ, sets=SETS) -> State:
-    """Fail closed before anything is written: every question set present
-    (the unanswerable sets with leak_answers), no overlay or candidate setting
-    from the environment, thinking and agent mode off, no lock, the full
-    entity list, a clean committed tree, a verified ledger and an accepted
-    overlay that matches its ledger line."""
+    """Fail closed before anything is written; the caller holds the lock.
+    Every question set present and committed (the unanswerable sets with
+    leak_answers), no overlay or candidate setting from the environment,
+    thinking and agent mode off, Ollama and the chat server on this machine,
+    the full entity list, no tracked file changed or hidden from git diff, a
+    verified ledger, an accepted overlay that is exactly the one the ledger
+    implies, a readable model digest and, for a run, the question files,
+    model and digest of round 0."""
     missing = [s.path for s in sets if not (root / s.path).is_file()]
     if missing:
         hint = UNANS_HINT if any(s.name in UNANS_SETS for s in sets if s.path in missing) else ""
@@ -1056,10 +1348,10 @@ def preconditions(cfg: Config, deps: Deps, root: Path, environ, sets=SETS) -> St
     for s in sets:
         if s.name in UNANS_SETS:
             _check_unans(root / s.path, s.path)
-    if "IMPROVE_OVERLAY" in environ or "IMPROVE_OVERLAY_SHA256" in environ:
+    if env_has(environ, "IMPROVE_OVERLAY") or env_has(environ, "IMPROVE_OVERLAY_SHA256"):
         raise ImproveError("unset IMPROVE_OVERLAY and IMPROVE_OVERLAY_SHA256: the loop reads "
                            f"{ACCEPTED} itself")
-    in_env = [v for v in SETTING_ENV.values() if v in environ]
+    in_env = [v for v in SETTING_ENV.values() if env_has(environ, v)]
     if in_env:
         raise ImproveError("unset " + ", ".join(in_env) + ": the loop starts from the code defaults "
                            "plus the accepted overlay")
@@ -1069,11 +1361,13 @@ def preconditions(cfg: Config, deps: Deps, root: Path, environ, sets=SETS) -> St
         raise ImproveError("AGENT=1: agent mode is outside the loop")
     if cfg.extra_rules is not None or cfg.overlay_sha256 is not None:
         raise ImproveError("the configuration already carries an overlay")
-    if Path(cfg.results_dir).resolve() != (root / "eval" / "results").resolve():
-        raise ImproveError("RESULTS_DIR must be eval/results: the detail log and the lock stay in the "
-                           "git-ignored folder")
-    if lock_path(cfg).exists():
-        raise ImproveError(STALE_LOCK)
+    check_results_dir(cfg, root)
+    if not _loopback(cfg.ollama_url):
+        raise ImproveError("OLLAMA_URL must point at this machine (127.0.0.1): the loop sends question "
+                           "sets and sources to it")
+    if cfg.chat_backend != "ollama" and not _loopback(cfg.chat_url):
+        raise ImproveError("CHAT_URL must point at this machine (127.0.0.1): the loop sends question "
+                           "sets and sources to it")
     try:
         names = deps.load_names(cfg)
     except Exception as e:   # a damaged index or alias table: refuse, never degrade
@@ -1087,6 +1381,10 @@ def preconditions(cfg: Config, deps: Deps, root: Path, environ, sets=SETS) -> St
     if changed:
         raise ImproveError(f"the working tree has uncommitted changes in {len(changed)} tracked file(s); "
                            "commit them first")
+    hidden = [p for p in deps.hidden_changes() if p not in LOOP_FILES]
+    if hidden:
+        raise ImproveError(f"{len(hidden)} tracked file(s) differ from HEAD or are hidden from git diff "
+                           "(assume-unchanged, skip-worktree or missing); restore them first")
     shas = {}
     for s in sets:
         blob = deps.show_head(s.path)
@@ -1096,31 +1394,39 @@ def preconditions(cfg: Config, deps: Deps, root: Path, environ, sets=SETS) -> St
     raw = (root / LEDGER).read_bytes() if (root / LEDGER).exists() else b""
     committed = deps.show_head(LEDGER)
     ledger = verify_chain(raw, committed)
-    settings, overlay_sha, current = {}, None, cfg
-    accepts = [e for e in ledger.entries if e["decision"] == "accept"]
+    summary = ledger.summary
+    current = cfg
     if (root / ACCEPTED).exists():
         try:
             ov = load_overlay(root / ACCEPTED, cfg, environ={}, names=names)
         except OverlayError as e:
             raise ImproveError(f"{ACCEPTED} was refused: {e}") from None
-        if not accepts or accepts[-1]["seq"] != ov.ledger_seq or accepts[-1]["overlay_sha256"] != ov.sha256:
-            raise ImproveError(f"{ACCEPTED} does not match the ledger's latest accept line")
-        settings, overlay_sha = dict(ov.settings), ov.sha256
+        # the verified chain implies the overlay's exact bytes; nothing else is trusted
+        if (summary.overlay_sha256 is None or ov.sha256 != summary.overlay_sha256
+                or ov.ledger_seq != summary.accept_seq):
+            raise ImproveError(f"{ACCEPTED} does not match the ledger's latest valid accept line")
         current = replace(cfg, **ov.settings, extra_rules=ov.extra_rules, overlay_sha256=ov.sha256)
-    elif accepts:
+    elif summary.overlay_sha256 is not None:
         raise ImproveError(f"the ledger has an accepted overlay but {ACCEPTED} is missing")
     try:
         digest = deps.model_digest(cfg)
     except Exception as e:
         raise ImproveError(f"could not read the chat model's digest ({type(e).__name__})") from None
-    if cfg.chat_backend == "ollama" and not (type(digest) is str and HEX64.fullmatch(digest.removeprefix("sha256:"))):
-        raise ImproveError("could not read the chat model's digest from Ollama")
-    if digest is not None:
-        digest = digest.removeprefix("sha256:")
-    exposures = max((e["test1_exposures"] for e in ledger.entries if "test1_exposures" in e), default=0)
-    last_round = max((e["round"] for e in ledger.entries), default=0)
-    return State(cfg, current, settings, overlay_sha, names, ledger, committed, shas, commit, digest,
-                 exposures, last_round)
+    if not (type(digest) is str and HEX64.fullmatch(digest.removeprefix("sha256:"))):
+        raise ImproveError("could not read the chat model's digest from Ollama: the loop runs only on a "
+                           "model it can pin")
+    digest = digest.removeprefix("sha256:")
+    round0 = None
+    if summary.round0 is not None:
+        r0 = summary.round0
+        if sets == SETS and r0["question_files"] != shas:
+            raise ImproveError("the question sets differ from the ledger's round 0: a ledger compares one "
+                               "fixed set of questions")
+        if r0["model"] != cfg.chat_model or r0["model_digest"] != digest:
+            raise ImproveError("the chat model or its digest differs from the ledger's round 0")
+        round0 = r0["counts"]
+    return State(cfg, current, dict(summary.settings) if current is not cfg else {}, summary.overlay_sha256,
+                 names, ledger, committed, shas, commit, digest, summary.exposures, summary.last_round, round0)
 
 
 # ---------------------------------------------------------------------------
@@ -1261,6 +1567,14 @@ def _append(st: State, root: Path, entry: dict, environ) -> None:
     st.ledger = append_entry(root / LEDGER, entry, st.ledger, st.committed_ledger, environ)
 
 
+def _expose(st: State, root: Path, rnd: int, cid: str, kind: str, environ) -> None:
+    """Record a test1 exposure in the ledger before test1 runs, so a run that
+    stops halfway can't leave it uncounted."""
+    st.exposures += 1
+    _append(st, root, {"ts_utc": _utc(), "round": rnd, "candidate_id": cid, "kind": kind,
+                       "decision": "exposure", "test1_exposures": st.exposures}, environ)
+
+
 def _describe(change: dict) -> str:
     (key, value), = change.items()
     return "rule" if key == "extra_rules" else f"{key}={value}"
@@ -1344,12 +1658,14 @@ def run_round(st: State, deps: Deps, root: Path, environ) -> bool:
     base_counts, base_details, codes = {}, {}, []
     for es in SETS:
         if es.name == "test1":
-            st.exposures += 1
+            _expose(st, root, rnd, "base", "baseline", environ)
         c, d = _run_set(deps, st.cfg, es, log.path / "base")
         base_counts[es.name], base_details[es.name] = ledger_counts(c, d), d
         codes += overflow_codes(es.name, d)
     _append(st, root, _entry(st, rnd, "base", "baseline", "baseline", ["baseline"] + codes,
                              counts=base_counts, overlay_sha256=st.overlay_sha256), environ)
+    if st.round0 is None:          # the first baseline in the ledger: the code defaults
+        st.round0 = base_counts
 
     failures = collect_failures(base_details["tune1"])
     log.write_json("failures.json", failures)
@@ -1365,13 +1681,15 @@ def run_round(st: State, deps: Deps, root: Path, environ) -> bool:
         details, decision, fails, codes = {}, "eligible", [], []
         for es in SETS:
             if es.name == "test1":
-                st.exposures += 1
+                _expose(st, root, rnd, cand.cid, cand.kind, environ)
             c, d = _run_set(deps, ccfg, es, log.path / cand.cid)
             cand.counts[es.name], details[es.name] = ledger_counts(c, d), d
             codes += overflow_codes(es.name, d)
             if es.name == "answers":
                 log.unanswerable_pairs(cand.cid, base_details["answers"], d)
-            fails = check_set(es.name, base_counts[es.name], cand.counts[es.name])
+            # this round's baseline, and round 0 so allowed drops can't add up over rounds
+            fails = (check_set(es.name, base_counts[es.name], cand.counts[es.name])
+                     + check_set(es.name, st.round0[es.name], cand.counts[es.name], round0=True))
             if fails:
                 decision = "fast_reject" if es.name == "tune1" else "reject"
                 break
@@ -1455,13 +1773,14 @@ def run(cfg: Config, rounds: int = 1, deps: Deps | None = None, root: Path = ROO
     """`improve`: up to `rounds` rounds, stopping after the first round without
     a final acceptance. Never reads test2 and never reports an improvement
     number from test1."""
-    environ = dict(os.environ) if environ is None else environ
+    environ = os.environ if environ is None else environ   # not a dict copy: see env_get
     if not 1 <= rounds <= MAX_ROUNDS:
         raise ImproveError(f"--rounds must be 1 to {MAX_ROUNDS}")
     root = Path(root)
     deps = deps or Deps(root)
-    st = preconditions(cfg, deps, root, environ)
-    with Lock(lock_path(cfg)):
+    check_results_dir(cfg, root)
+    with Lock(lock_path(cfg)):     # before the checks, so two runs can't both pass them
+        st = preconditions(cfg, deps, root, environ)
         for _ in range(rounds):
             if not run_round(st, deps, root, environ):
                 break
@@ -1471,18 +1790,21 @@ def run(cfg: Config, rounds: int = 1, deps: Deps | None = None, root: Path = ROO
 def report(cfg: Config, deps: Deps | None = None, root: Path = ROOT, environ=None) -> int:
     """`improve report`: the claim run. Runs test2 once on the code
     defaults and once with the accepted overlay, and records both in the
-    ledger. Refused if this overlay was reported before: test2 is opened once
+    ledger. Refused unless accepted.json is the overlay the verified ledger
+    implies, and if this overlay was reported before: test2 is opened once
     per overlay, and no accept decision ever reads it."""
-    environ = dict(os.environ) if environ is None else environ
+    environ = os.environ if environ is None else environ
     root = Path(root)
     deps = deps or Deps(root)
-    st = preconditions(cfg, deps, root, environ, sets=(CLAIM_SET,))
-    if st.overlay_sha256 is None:
-        raise ImproveError(f"no accepted overlay ({ACCEPTED}) to report on")
-    if any(e["decision"] == "claim" and e["overlay_sha256"] == st.overlay_sha256 for e in st.ledger.entries):
-        raise ImproveError("this overlay was already reported on test2; test2 is opened once per overlay")
-    accept = [e for e in st.ledger.entries if e["decision"] == "accept"][-1]
+    check_results_dir(cfg, root)
     with Lock(lock_path(cfg)):
+        st = preconditions(cfg, deps, root, environ, sets=(CLAIM_SET,))
+        summary = st.ledger.summary
+        if st.overlay_sha256 is None:
+            raise ImproveError(f"no accepted overlay ({ACCEPTED}) to report on")
+        if st.overlay_sha256 in summary.claimed:
+            raise ImproveError("this overlay was already reported on test2; test2 is opened once per overlay")
+        accept = next(e for e in st.ledger.entries if e["seq"] == summary.accept_seq)
         log = DetailLog(st.root_cfg.results_dir / "improve" / f"{time.strftime('%Y%m%d-%H%M%S')}-report")
         if st.cfg.chat_think is not False or st.root_cfg.chat_think is not False:
             raise ImproveError("an evaluation config has chat_think on")

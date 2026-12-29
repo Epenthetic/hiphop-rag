@@ -5,7 +5,9 @@ the claim run. A fake Deps stands in for the model, retrieval, git and the
 replay; no model, index, GPU or network."""
 import hashlib
 import json
+import os
 import socket
+import subprocess
 from dataclasses import replace
 
 import pytest
@@ -48,11 +50,12 @@ def _offline(monkeypatch):
 
 
 def change_of(cfg) -> str | None:
-    """Which single change (relative to the code defaults) a config carries."""
-    for k in SETTING_KEYS:
-        if getattr(cfg, k) != getattr(CFG, k):
-            return f"{k}={getattr(cfg, k)}"
-    return "rule" if cfg.extra_rules else None
+    """Every change (relative to the code defaults) a config carries, e.g.
+    'top_k=8', 'top_k=8+neighbors=1', 'rule'."""
+    parts = [f"{k}={getattr(cfg, k)}" for k in SETTING_KEYS if getattr(cfg, k) != getattr(CFG, k)]
+    if cfg.extra_rules:
+        parts.append("rule")
+    return "+".join(parts) or None
 
 
 class FakeDeps(Deps):
@@ -67,14 +70,17 @@ class FakeDeps(Deps):
         self.runs, self.chats, self.replays = [], [], []
         self.committed = {}            # rel -> bytes at HEAD
         self.changed = []
+        self.hidden = []               # what hidden_changes() reports
+        self.digest = DIGEST
         self.overflow = {}             # set name -> number of overflow answers
+        self.fail_on = None            # (set name, change) whose run raises, as a crash would
 
     # the eval run
     def run_set(self, cfg, es, out_dir):
         self.runs.append((es.name, change_of(cfg), cfg.chat_think))
-        delta = {}
-        for ch in (change_of(cfg), ):
-            delta = self.deltas.get(ch, {}).get(es.name, {})
+        if self.fail_on == (es.name, change_of(cfg)):
+            raise RuntimeError("the model server went away")
+        delta = self.deltas.get(change_of(cfg), {}).get(es.name, {})
         counts = dict(BASE_COUNTS[es.name])
         for k, v in delta.items():
             if k != "points_covered":
@@ -124,13 +130,16 @@ class FakeDeps(Deps):
         return self.names
 
     def model_digest(self, cfg):
-        return DIGEST
+        return self.digest
 
     def head_commit(self):
         return COMMIT
 
     def changed_files(self):
         return list(self.changed)
+
+    def hidden_changes(self):
+        return list(self.hidden)
 
     def show_head(self, rel):
         if rel == CASES:
@@ -157,7 +166,8 @@ def make_root(tmp_path, unans_n=40, skip=()):
 
 def make_cfg(root, **kw):
     base = dict(results_dir=root / "eval" / "results", chat_backend="ollama", chat_think=False,
-                agent=False, entity_steer=True, chat_model="qwen3.5:9b")
+                agent=False, entity_steer=True, chat_model="qwen3.5:9b",
+                ollama_url="http://127.0.0.1:11434", chat_url="http://127.0.0.1:8089")
     return replace(CFG, **{**base, **kw})
 
 
@@ -256,7 +266,7 @@ def test_an_accepted_setting_writes_the_overlay_and_its_ledger_line(tmp_path, ca
     assert run(root, deps) == 0
     entries = ledger(root)
     assert verify_chain((root / LEDGER).read_bytes()).n == len(entries)
-    assert entries[0]["decision"] == "baseline"
+    assert [e["decision"] for e in entries[:2]] == ["exposure", "baseline"]
     final = entries[-1]
     assert final["decision"] == "accept" and final["change"] == {"top_k": 8}
     raw = (root / ACCEPTED).read_bytes()
@@ -266,6 +276,7 @@ def test_an_accepted_setting_writes_the_overlay_and_its_ledger_line(tmp_path, ca
     assert ov.settings == {"top_k": 8} and ov.extra_rules is None and ov.ledger_seq == final["seq"]
     # exposures counted; fixed and broken logged; no test1 number printed as an improvement
     assert final["test1_exposures"] == sum(1 for name, *_ in deps.runs if name == "test1")
+    assert final["test1_exposures"] == sum(1 for e in entries if e["decision"] == "exposure")
     assert final["tune1_fixed"] == 2 and final["tune1_broken"] == 0
     out = capsys.readouterr().out
     assert "test1" not in out and "test2" not in out
@@ -394,7 +405,8 @@ def test_context_overflow_gets_its_own_reason_code(tmp_path):
     deps = FakeDeps(root)
     deps.overflow = {"tune1": 2}
     run(root, deps)
-    assert "context_overflow:tune1:2" in ledger(root)[0]["reason_code"]
+    base = next(e for e in ledger(root) if e["decision"] == "baseline")
+    assert "context_overflow:tune1:2" in base["reason_code"]
 
 
 # --- the proposer ------------------------------------------------------------
@@ -559,7 +571,8 @@ def test_append_refuses_a_ledger_changed_under_it_and_an_entry_off_schema(tmp_pa
     root, raw = _two_round_ledger(tmp_path)
     path = root / LEDGER
     state = verify_chain(raw)
-    entry = {k: v for k, v in state.entries[0].items() if k not in ("seq", "prev_sha256")}
+    base = next(e for e in state.entries if e["decision"] == "baseline")
+    entry = {k: v for k, v in base.items() if k not in ("seq", "prev_sha256")}
     stale = improve.LedgerState(state.n - 1, state.last_sha256, state.entries)
     with pytest.raises(LedgerError, match="changed during the run"):
         append_entry(path, entry, stale, environ={})
@@ -577,18 +590,33 @@ def test_append_refuses_a_ledger_changed_under_it_and_an_entry_off_schema(tmp_pa
 
 
 def test_the_scrubber_stops_a_secret_from_the_environment(tmp_path, capsys):
-    for var in ("WikiEmail", "CHAT_API_KEY"):
-        root = make_root(tmp_path / var)
+    for i, var in enumerate(("WikiEmail", "CHAT_API_KEY", "WIKIEMAIL", "wikiemail")):
+        root = make_root(tmp_path / str(i))        # folder names: Windows ignores case
         cfg = make_cfg(root, chat_model="fakesecret-value9")
         with pytest.raises(ScrubError) as e:
-            run(root, FakeDeps(root), cfg, environ={var: "fakesecret-value9"})
-        assert "field 'model'" in str(e.value) and "fakesecret" not in str(e.value)
-        assert not (root / LEDGER).exists()
+            run(root, FakeDeps(root), cfg, environ={var: "FakeSecret-Value9"})   # not an email, other case
+        assert "field 'model'" in str(e.value) and "akesecret" not in str(e.value).lower()
+        assert b"fakesecret" not in (root / LEDGER).read_bytes().lower()     # only the exposure line
         assert not improve.lock_path(cfg).exists()          # the lock is released on the way out
 
 
+def test_the_scrubber_reads_the_process_environment_not_a_copy(tmp_path, monkeypatch):
+    """On Windows os.environ holds WikiEmail as WIKIEMAIL; run() must read it
+    from os.environ itself (or ignore case), not from dict(os.environ)."""
+    monkeypatch.setenv("WikiEmail", "fakesecret-value9")
+    root = make_root(tmp_path)
+    cfg = make_cfg(root, chat_model="fakesecret-value9")
+    with pytest.raises(ScrubError, match="secret from the environment"):
+        improve.run(cfg, deps=FakeDeps(root), root=root)      # environ=None: the real environment
+    windows_copy = {k.upper(): v for k, v in os.environ.items()}
+    assert "WikiEmail" not in windows_copy
+    with pytest.raises(ScrubError, match="secret from the environment"):
+        improve.scrub({"model": "fakesecret-value9"}, environ=windows_copy)
+    assert improve.env_get({"IMPROVE_OVERLAY": "x"}, "improve_overlay") == "x"
+
+
 @pytest.mark.parametrize("value, kind", [   # split literals: the commit hook scans for the same shapes
-    ("C:" + "\\Users\\someone", "path"), ("G:" + "/LLM/x", "path"), ("/c" + "/Users/x", "path"),
+    ("C:" + "\\Users\\someone", "path"), ("D:" + "/x/y", "path"), ("/c" + "/Users/x", "path"),
     ("x AppData y", "path"), ("someone@example.org", "email"), ("sk-abc", "key"), ("ghp_abc", "key"),
     ("github" + "_pat_x", "key"),
     ("Traceback (most recent call last)", "exception"), ("a ValueError b", "exception"),
@@ -648,3 +676,269 @@ def test_report_needs_test2(tmp_path):
 def test_improve_imports_no_wiki_client():
     src = (ROOT / "hiphop_rag" / "improve.py").read_text(encoding="utf-8")
     assert "import wiki" not in src and "from .wiki" not in src and "wikidata" not in src
+
+
+# --- the ledger refuses lines the loop could never have written ---------------
+
+def _line(raw: bytes, entry: dict) -> bytes:
+    """raw plus one canonical line carrying the right seq and prev_sha256."""
+    lines = raw.splitlines()
+    e = {**entry, "seq": len(lines) + 1, "prev_sha256": hashlib.sha256(lines[-1]).hexdigest()}
+    return raw + improve.canonical(e) + b"\n"
+
+
+def _forged_accept(tmp_path):
+    """A ledger with one round and no accept, plus the three lines a hand
+    could append to fake one: an exposure, an eligible line and an accept
+    that copy the loop's shapes exactly. Returns (raw, exposure, eligible, accept)."""
+    root = make_root(tmp_path)
+    run(root, FakeDeps(root))                        # nothing wins: no accept
+    raw = (root / LEDGER).read_bytes()
+    entries = ledger(root)
+    base = next(e for e in entries if e["decision"] == "baseline")
+    template = next(e for e in entries if e["decision"] == "fast_reject")
+    strip = lambda e: {k: v for k, v in e.items() if k not in ("seq", "prev_sha256")}   # noqa: E731
+    n = max(e["test1_exposures"] for e in entries if "test1_exposures" in e)
+    exposure = {"ts_utc": base["ts_utc"], "round": 1, "candidate_id": "c20", "kind": "setting",
+                "decision": "exposure", "test1_exposures": n + 1}
+    counts = json.loads(json.dumps(base["counts"]))
+    counts["tune1"]["supported_correct"] += 2
+    eligible = {**strip(template), "candidate_id": "c20", "decision": "eligible", "reason_code": ["eligible"],
+                "change": {"top_k": 8}, "counts": counts, "test1_exposures": n + 1}
+    seq = len(raw.splitlines()) + 3
+    osha = hashlib.sha256(improve.overlay_bytes({"top_k": 8}, None, seq)).hexdigest()
+    accept = {**eligible, "decision": "accept", "reason_code": ["accepted"], "overlay_sha256": osha,
+              "replay": {"passed": True, "final": True, "flagged": [], "deterministic_pass": {"overlay": 16},
+                         "cases_sha256": "a" * 64, "overlay_sha256": osha}}
+    return root, raw, exposure, eligible, accept
+
+
+def test_a_forged_accept_in_the_loops_exact_shape_still_verifies(tmp_path):
+    """Without signing, appends are not protected: the verifier can only
+    insist that every line is one the loop could have written. This is the
+    control case for the probes below."""
+    root, raw, exposure, eligible, accept = _forged_accept(tmp_path)
+    chain = _line(_line(_line(raw, exposure), eligible), accept)
+    s = verify_chain(chain).summary
+    assert s.overlay_sha256 == accept["overlay_sha256"] and s.settings == {"top_k": 8}
+
+
+PROBES = {   # the security review's six probes, plus the ones they imply
+    "accept_without_replay_or_counts": lambda ex, el, ac: [ex, el, {**ac, "replay": None, "counts": {}}],
+    "accept_with_a_failed_flagged_replay": lambda ex, el, ac: [ex, el, {**ac, "replay": {
+        **ac["replay"], "passed": False, "final": False, "flagged": ["lyrics"]}}],
+    "accept_of_kind_baseline_without_change": lambda ex, el, ac: [ex, el, {
+        **ac, "kind": "baseline", "candidate_id": "base", "change": None, "overlay_sha256": None}],
+    "accept_with_a_failing_reason": lambda ex, el, ac: [ex, el, {
+        **ac, "reason_code": ["tune1_gain_below_min:tune1:0"]}],
+    "claim_with_test1_counts": lambda ex, el, ac: [ex, el, ac, {
+        **ac, "candidate_id": "claim", "kind": "claim", "decision": "claim", "reason_code": ["claim"],
+        "change": None, "replay": None, "tune1_fixed": None, "tune1_broken": None,
+        "question_files": {"eval/test2.jsonl": "0" * 64},
+        "counts": {"test1": ac["counts"]["test1"], "test2": ac["counts"]["test1"],
+                   "test2_base": ac["counts"]["test1"]}}],
+    "exposures_going_down": lambda ex, el, ac: [ex, {**el, "test1_exposures": 0}, ac],
+    "exposure_jumping": lambda ex, el, ac: [{**ex, "test1_exposures": ex["test1_exposures"] + 4}, el, ac],
+    "accept_failing_a_criterion": lambda ex, el, ac: [ex, *(
+        {**x, "counts": {**x["counts"], "answers": {**x["counts"]["answers"],
+                                                    "correct": x["counts"]["answers"]["correct"] - 2}}}
+        for x in (el, ac))],
+    "accept_without_its_eligible_line": lambda ex, el, ac: [ex, ac],
+    "accept_with_other_counts_than_its_eligible_line": lambda ex, el, ac: [ex, el, {
+        **ac, "tune1_fixed": 5}],
+    "accept_naming_another_overlay": lambda ex, el, ac: [ex, el, {
+        **ac, "overlay_sha256": "b" * 64, "replay": {**ac["replay"], "overlay_sha256": "b" * 64}}],
+    "test1_counts_without_an_exposure": lambda ex, el, ac: [el, ac],
+    "a_second_line_for_a_measured_candidate": lambda ex, el, ac: [ex, el, {**el, "decision": "eligible"}],
+}
+
+
+@pytest.mark.parametrize("name", PROBES)
+def test_the_verifier_refuses_impossible_lines(tmp_path, name):
+    root, raw, exposure, eligible, accept = _forged_accept(tmp_path)
+    chain = raw
+    for e in PROBES[name](exposure, eligible, accept):
+        chain = _line(chain, e)
+    with pytest.raises(LedgerError):
+        verify_chain(chain)
+
+
+def test_preconditions_and_report_refuse_a_forged_accept(tmp_path):
+    root, raw, exposure, eligible, accept = _forged_accept(tmp_path)
+    bad = {**accept, "replay": {**accept["replay"], "passed": False, "final": False, "flagged": ["lyrics"]}}
+    (root / LEDGER).write_bytes(_line(_line(_line(raw, exposure), eligible), bad))
+    seq = len(raw.splitlines()) + 3
+    improve.write_accepted(root, improve.overlay_bytes({"top_k": 8}, None, seq))   # a matching accepted.json
+    with pytest.raises(LedgerError):
+        improve.report(make_cfg(root), deps=FakeDeps(root), root=root, environ={})
+    with pytest.raises(LedgerError):
+        run(root, FakeDeps(root))
+
+
+def test_report_refuses_an_accepted_json_the_ledger_does_not_imply(tmp_path):
+    root = make_root(tmp_path)
+    run(root, FakeDeps(root, deltas={"top_k=8": WIN}))
+    good = (root / ACCEPTED).read_bytes()
+    ov = json.loads(good)
+    improve.write_accepted(root, improve.overlay_bytes({"top_k": 10}, None, ov["ledger_seq"]))
+    with pytest.raises(ImproveError, match="latest valid accept line"):
+        improve.report(make_cfg(root), deps=FakeDeps(root), root=root, environ={})
+    (root / ACCEPTED).unlink()
+    with pytest.raises(ImproveError, match="is missing"):
+        improve.report(make_cfg(root), deps=FakeDeps(root), root=root, environ={})
+
+
+# --- drift across rounds (round-0 baseline) -----------------------------------
+
+def test_allowed_drops_cannot_add_up_over_rounds(tmp_path):
+    """Round 1 accepts top_k=8 with answers correct -1 (allowed). In round 2 a
+    candidate is only -1 against round 2's baseline but -2 against round 0:
+    rejected, with the round-0 code."""
+    root = make_root(tmp_path)
+    drop1 = {"tune1": {"supported_correct": 2, "correct": 2}, "answers": {"correct": -1}}
+    drop2 = {"tune1": {"supported_correct": 4, "correct": 4}, "answers": {"correct": -2}}
+    deps = FakeDeps(root, deltas={"top_k=8": drop1, "top_k=8+neighbors=1": drop2})
+    run(root, deps, rounds=2)
+    entries = ledger(root)
+    assert [e["decision"] for e in entries if e.get("change") == {"top_k": 8}][-1] == "accept"
+    line = next(e for e in entries if e["round"] == 2 and e.get("change") == {"neighbors": 1})
+    assert line["decision"] == "reject"
+    assert "round0_correct_drop:answers:2" in line["reason_code"]
+    assert not any(c.startswith("correct_drop") for c in line["reason_code"])
+    # the round-0 counts are read back from the ledger by a later run
+    st = verify_chain((root / LEDGER).read_bytes()).summary
+    assert st.round0["round"] == 1 and st.round0["overlay_sha256"] is None
+
+
+def test_a_ledger_keeps_its_round0_sets_and_model(tmp_path):
+    root = make_root(tmp_path)
+    run(root, FakeDeps(root))
+    p = root / "eval" / "answers_hard.jsonl"
+    p.write_text(p.read_text() + json.dumps({"id": "new", "question": "q", "answers": ["a"]}) + "\n")
+    with pytest.raises(ImproveError, match="differ from the ledger's round 0"):
+        run(root, FakeDeps(root))
+    root2 = make_root(tmp_path / "b")
+    run(root2, FakeDeps(root2))
+    deps = FakeDeps(root2)
+    deps.digest = "sha256:" + "e" * 64
+    with pytest.raises(ImproveError, match="digest differs from the ledger's round 0"):
+        run(root2, deps)
+
+
+# --- lock first, exposures recorded first ------------------------------------
+
+def test_the_lock_is_held_while_the_preconditions_run(tmp_path):
+    root = make_root(tmp_path)
+    cfg = make_cfg(root)
+    seen = []
+
+    class Watch(FakeDeps):
+        def load_names(self, c):
+            seen.append(improve.lock_path(cfg).exists())
+            return super().load_names(c)
+
+    run(root, Watch(root), cfg)
+    assert seen == [True] and not improve.lock_path(cfg).exists()
+    with pytest.raises(ImproveError, match="RESULTS_DIR"):     # checked before any lock is made
+        run(root, Watch(root), make_cfg(root, results_dir=root / "other"))
+    assert not (root / "other").exists()
+
+
+def test_an_exposure_is_on_the_ledger_before_test1_runs(tmp_path):
+    root = make_root(tmp_path)
+    deps = FakeDeps(root, deltas={"top_k=8": WIN})
+    deps.fail_on = ("test1", "top_k=8")                 # the run stops during c02's test1 (c01 is top_k=4)
+    with pytest.raises(RuntimeError):
+        run(root, deps)
+    entries = ledger(root)
+    assert entries[-1]["decision"] == "exposure" and entries[-1]["candidate_id"] == "c02"
+    assert entries[-1]["test1_exposures"] == 2
+    assert not improve.lock_path(make_cfg(root)).exists()
+    run(root, FakeDeps(root))                           # the next run counts on from there
+    nxt = [e for e in ledger(root) if e["decision"] == "baseline"][-1]
+    assert nxt["round"] == 2 and nxt["test1_exposures"] == 3
+
+
+# --- remote services and an unpinned model are refused ------------------------
+
+@pytest.mark.parametrize("kw, needle", [
+    ({"ollama_url": "http://192.168.1.5:11434"}, "OLLAMA_URL"),
+    ({"ollama_url": "http://127.0.0.1.example.org:11434"}, "OLLAMA_URL"),
+    ({"chat_backend": "openai", "chat_url": "https://api.example.org"}, "CHAT_URL"),
+])
+def test_only_services_on_this_machine(tmp_path, kw, needle):
+    root = make_root(tmp_path)
+    deps = FakeDeps(root)
+    with pytest.raises(ImproveError, match=needle):
+        run(root, deps, make_cfg(root, **kw))
+    assert deps.runs == []
+
+
+def test_a_model_without_a_digest_is_refused(tmp_path):
+    root = make_root(tmp_path)
+    deps = FakeDeps(root)
+    deps.digest = None                       # e.g. a llama-server model, or a missing Ollama model
+    with pytest.raises(ImproveError, match="model it can pin"):
+        run(root, deps, make_cfg(root, chat_backend="openai"))
+    assert deps.runs == []
+
+
+# --- files git diff does not show --------------------------------------------
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-c", "core.autocrlf=false", "-c", f"core.hooksPath={repo / 'no-hooks'}",
+                           "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                           *args], cwd=repo, capture_output=True, check=True)
+
+
+def test_hidden_changes_finds_assume_unchanged_and_skip_worktree_files(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (repo / name).write_bytes(name.encode() + b"\n")     # LF: the same under any autocrlf
+    _git(repo, "add", "a.txt", "b.txt", "c.txt")
+    _git(repo, "commit", "-q", "-m", "x")
+    deps = Deps(repo)
+    assert deps.hidden_changes() == []
+    _git(repo, "update-index", "--assume-unchanged", "a.txt")
+    (repo / "a.txt").write_bytes(b"changed\n")
+    _git(repo, "update-index", "--skip-worktree", "b.txt")
+    assert deps.changed_files() == []                 # git diff can't see either
+    assert deps.hidden_changes() == ["a.txt", "b.txt"]
+    (repo / "c.txt").unlink()
+    assert deps.hidden_changes() == ["a.txt", "b.txt", "c.txt"]
+
+
+def test_preconditions_refuse_hidden_changes(tmp_path):
+    root = make_root(tmp_path)
+    deps = FakeDeps(root)
+    deps.hidden = ["hiphop_rag/answer.py"]
+    with pytest.raises(ImproveError, match="hidden from git diff"):
+        run(root, deps)
+    deps.hidden = [LEDGER]                             # the loop's own files may differ
+    assert run(root, deps) == 0
+
+
+# --- the replay module is the committed one ------------------------------------
+
+def test_the_replay_runs_the_committed_replay_module(tmp_path, monkeypatch):
+    from hiphop_rag import answer
+    monkeypatch.setattr(answer, "unload", lambda cfg: None)
+    (tmp_path / "security").mkdir()
+    (tmp_path / "security" / "replay.py").write_text("raise SystemExit('the working-tree file ran')\n")
+
+    class Head(Deps):
+        def show_head(self, rel):
+            assert rel == "security/replay.py"
+            return b"from pathlib import Path\nHERE = Path(__file__).resolve().parent\n" \
+                   b"def replay(b, o, p):\n    return {'from': 'HEAD', 'here': HERE.name}\n"
+
+    assert Head(tmp_path).replay(CFG, CFG, tmp_path / "x.json") == {"from": "HEAD", "here": "security"}
+
+    class Missing(Deps):
+        def show_head(self, rel):
+            return None
+
+    with pytest.raises(ImproveError, match="not committed"):
+        Missing(tmp_path).replay(CFG, CFG, tmp_path / "x.json")
