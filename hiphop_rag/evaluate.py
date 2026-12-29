@@ -17,6 +17,7 @@ Both stop at rank 10, so MRR counts nothing below it.
 This measures retrieval only, not answer quality. Retrieval is where most RAG
 failures start, and it can be measured without judging free text.
 """
+import heapq
 import json
 import re
 import time
@@ -173,7 +174,8 @@ def first_sentence(text: str) -> str:
 # Decline wordings that REFUSAL (answer.py) misses: "I am unable to answer
 # this question using the provided sources", "none of them mention ...",
 # "there is no specific mention of ...", "it is not possible to determine
-# ..." (also "impossible to say", "isn't possible to tell"). Kept out of
+# ..." (also "impossible to say", "isn't possible to tell"; the double
+# negative "not impossible to determine" is not a decline). Kept out of
 # REFUSAL on purpose:
 # REFUSAL also decides what the app's citation check lets through, and a
 # scorer fix shouldn't change the app.
@@ -184,8 +186,8 @@ DECLINE = re.compile(
     r"|gives?|lists?|names?|answers?)\b"
     r"|\bno (?:specific|explicit|direct|clear|further|such|relevant) (?:mention|information|details?|data"
     r"|indication|reference)\b"
-    r"|(?:\bnot\s+|n['’]t\s+|\bim)possible\s+to\s+(?:\w+ly\s+)?(?:determine|answer|say|tell|identify|know"
-    r"|confirm|establish)\b",
+    r"|(?:\bnot\s+|n['’]t\s+|(?<!\bnot\s)(?<!n['’]t\s)\bim)possible\s+to\s+(?:\w+ly\s+)?(?:determine|answer"
+    r"|say|tell|identify|know|confirm|establish)\b",
     re.I)
 
 # An opening sentence that states a universal negative about the world ("None
@@ -208,6 +210,20 @@ DENIAL = re.compile(
 # clauses, and the second one contradicts the first. Every alternative has a
 # fixed width, so the search stays linear on long whitespace runs.
 CLAUSE_END = re.compile(r"[;:—]|--|\s[–-]\s")
+
+# A comma ends the denial's clause only where a new clause starts after it:
+# a contrast word ("None of the albums won, but Stankonia did") or a gold
+# string, optionally after and/but/yet/so (a comma splice: "No Outkast album
+# won the award, Stankonia won it"). Other commas (lists, "..., when X won",
+# "..., including X") don't. After an exception word in the denial ("No one
+# besides DJ Premier, Pete Rock and Large Professor ...") a comma never ends
+# it: the names that follow are the exception, not a new claim.
+COMMA = re.compile(r",\s*")
+COMMA_CONTRAST = re.compile(r"(?:but|yet|however|though|although|instead|rather(?!\s+than))\b", re.I)
+COMMA_CONJ = re.compile(r"(?:and|but|yet|so)\s+", re.I)
+NON_WORD = re.compile(r"[^\w\s]*")
+EXCEPTION = re.compile(r"\b(?:except|excepting|excluding|besides|other\s+than|apart\s+from|aside\s+from"
+                       r"|save\s+for|but|only)\b", re.I)
 
 # A run of word characters as written (accents and apostrophes kept), so a
 # gold string's tokens can be mapped back to positions in the raw text.
@@ -244,20 +260,47 @@ def denial_clause(opener: str, answers: list[str] = ()) -> str:
     after the denial words (DENIAL's match). Searching only after the match
     keeps a lead-in intact, so the cut can only shorten the opener. A boundary
     inside a gold string ("The Blueprint 2: The Gift & The Curse") is the
-    title's own punctuation, not a clause break, and is skipped."""
+    title's own punctuation, not a clause break, and is skipped. Boundaries
+    are CLAUSE_END marks and the commas that COMMA_CONTRAST or a gold string
+    follows (see COMMA); each kind is found in one forward pass and the two
+    are merged in text order."""
     m = DENIAL.match(opener)
     if not m:
         return opener
     spans = None            # gold spans, found only once there is a break to check
-    j, covered_to = 0, -1   # furthest end of the spans that start before the mark
-    for end in CLAUSE_END.finditer(opener, m.end()):
+    starts: set[int] = set()
+
+    def load_spans():
+        nonlocal spans, starts
         if spans is None:
             spans = sorted(gold_spans(answers, opener)) if answers else []
-        while j < len(spans) and spans[j][0] < end.start():
+            starts = {s for s, _ in spans}
+
+    def clause_ends():
+        for end in CLAUSE_END.finditer(opener, m.end()):
+            yield end.start(), end.end()
+
+    def comma_breaks():
+        exc = EXCEPTION.search(opener, m.end())
+        for c in COMMA.finditer(opener, m.end(), exc.start() if exc else len(opener)):
+            after = c.end()
+            if COMMA_CONTRAST.match(opener, after):
+                yield c.start(), c.start() + 1
+                continue
+            conj = COMMA_CONJ.match(opener, after)
+            word = NON_WORD.match(opener, conj.end() if conj else after).end()
+            load_spans()
+            if word in starts:
+                yield c.start(), c.start() + 1
+
+    j, covered_to = 0, -1   # furthest end of the spans that start before the mark
+    for start, end in heapq.merge(clause_ends(), comma_breaks()):
+        load_spans()
+        while j < len(spans) and spans[j][0] < start:
             covered_to = max(covered_to, spans[j][1])
             j += 1
-        if covered_to < end.end():
-            return opener[:end.start()]
+        if covered_to < end:
+            return opener[:start]
     return opener
 
 
@@ -313,7 +356,11 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
                    won ...", also within one sentence after a semicolon,
                    colon or dash ("No Outkast album won; Speakerboxxx/The
                    Love Below won it"), and after a lead-in ending in a comma
-                   or a colon ("Based on the sources: no ..."). Punctuation
+                   or a colon ("Based on the sources: no ..."), and after a
+                   comma that starts a new clause: a contrast word or the
+                   gold string itself ("None of the albums won, but
+                   Speakerboxxx/The Love Below did"; "No Outkast album won
+                   the award, Speakerboxxx/The Love Below won it"). Punctuation
                    inside a gold title ("The Blueprint 2: The Gift & The
                    Curse") doesn't end the denial. It is never counted
                    correct. False

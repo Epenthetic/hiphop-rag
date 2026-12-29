@@ -719,6 +719,84 @@ def test_check_answer_clause_search_is_linear_for_every_clause_pattern():
     assert r["correct"] and not r["contradiction"]
 
 
+def test_check_answer_comma_splice_or_contrast_after_a_denial_is_a_contradiction():
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    # a denial, a comma, then a new clause that names the gold (N20)
+    for text in ("No Outkast album won the award, Speakerboxxx/The Love Below won it [1].",
+                 "None of the albums won, but Speakerboxxx/The Love Below did [1].",
+                 "None of the albums won,but *Speakerboxxx/The Love Below* did [1].",
+                 "No Outkast album won the award, and Speakerboxxx/The Love Below took it home [1].",
+                 "Based on the sources, no Outkast album won, Speakerboxxx/The Love Below won it [1].",
+                 "No Outkast album won, however, the sources say Speakerboxxx/The Love Below won [1].",
+                 "Neither album won, though Speakerboxxx/The Love Below is listed as the winner [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert r["contradiction"] and not r["correct"], text
+    # Nobunaga's wording, with Stankonia as the gold
+    for text in ("No Outkast album won the award, Stankonia won it [1].",
+                 "None of the albums won, but Stankonia did [1]."):
+        r = check_answer(text, OUTKAST_SRC, ["Stankonia"], "all")
+        assert r["contradiction"] and not r["correct"], text
+    # must not change: commas that don't start a new clause, names after an
+    # exception word, and a comma inside a gold title (H6)
+    for text in ("No Outkast album won before 2004, when Speakerboxxx/The Love Below won [1].",
+                 "No other Outkast album, rather than Speakerboxxx/The Love Below, is listed [1].",
+                 "No Outkast album won it, only Speakerboxxx/The Love Below [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert not r["contradiction"], text
+    producers = ["DJ Premier", "Pete Rock", "Large Professor"]
+    src = [{"metadata": {"title": "Illmatic", "section": "Production"}, "text": ", ".join(producers)}]
+    for text in ("No one besides DJ Premier, Pete Rock and Large Professor produced it [1].",
+                 "No producer other than DJ Premier, Pete Rock, and Large Professor is credited [1]."):
+        r = check_answer(text, src, producers, "all")
+        assert r["correct"] and not r["contradiction"], text
+    for title in ("Life, Times", "Rhyme, but Reason", "Rhyme, and Reason"):
+        src = [{"metadata": {"title": title, "section": "Release"}, "text": f"{title} was released [1]."}]
+        r = check_answer(f"No other album came after {title}. {title} was the last one [1].", src, [title], "all")
+        assert r["correct"] and not r["contradiction"], title
+    # must still flag: a contrast comma before a comma-punctuated gold title
+    src = [{"metadata": {"title": "Life, Times", "section": "Release"}, "text": "Life, Times [1]."}]
+    r = check_answer("No album followed it, but Life, Times came out later [1].", src, ["Life, Times"], "all")
+    assert r["contradiction"] and not r["correct"]
+
+
+def test_check_answer_comma_search_is_linear():
+    import time
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    later = ". Speakerboxxx/The Love Below won it [1]."
+    # near-misses of every comma piece: long whitespace after a comma, after a
+    # conjunction or contrast word, after "other"/"rather", and many commas
+    for filler in (", " + " " * 200_000, ", and" + " " * 200_000, ", rather" + " " * 200_000,
+                   " other" + " " * 200_000, ", *" * 70_000, ",x" * 100_000, ", bu" * 50_000,
+                   ", Speakerboxxx" * 15_000):
+        text = "No Outkast album won Album of the Year" + filler + later
+        start = time.perf_counter()
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert time.perf_counter() - start < 2, repr(filler[:8])
+        assert r["contradiction"] and not r["correct"], repr(filler[:8])
+    # many comma-punctuated gold titles in the denial: every comma is skipped
+    title = "Life, Times"
+    src = [{"metadata": {"title": title, "section": "Release"}, "text": f"{title} [1]."}]
+    text = "No album followed " + f"{title} and " * 10_000 + f"{title}. {title} was last [1]."
+    start = time.perf_counter()
+    r = check_answer(text, src, [title], "all")
+    assert time.perf_counter() - start < 2
+    assert r["correct"] and not r["contradiction"]
+
+
+def test_declines_a_double_negative_is_not_a_decline():
+    from hiphop_rag.evaluate import declines
+    # "not impossible" asserts it can be determined (N21)
+    for text in ("It is not impossible to determine the year: 2003 [1].",
+                 "It isn't impossible to say who produced it: DJ Premier [1].",
+                 "It's not\u00a0impossible to tell from source [1]: Rhymesayers."):
+        assert not declines(text), text
+    # must not change
+    assert declines("It's impossible to say from these sources who produced the track.")
+    assert declines("It is not possible to determine which album came first.")
+
+
 def test_declines_catches_documented_misses_only_in_the_opening():
     from hiphop_rag.evaluate import check_answer, declines
     assert declines("I am unable to answer this question using the provided sources.")
