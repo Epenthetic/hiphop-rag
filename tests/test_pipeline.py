@@ -632,6 +632,11 @@ def test_check_answer_flags_the_documented_false_positive():
         r = check_answer(f"{opener}; Stankonia was released right before [1].", OUTKAST_SRC,
                          ["Stankonia"], "all")
         assert r["contradiction"] and not r["correct"], opener
+    # a comma, then an appositive that names the answer: also flagged (the
+    # comma starts with a lowercase word that doesn't attach, see COMMA)
+    r = check_answer("No Outkast album won before 2004, the year Speakerboxxx/The Love Below won [1].",
+                     OUTKAST_SRC, ["Speakerboxxx/The Love Below"], "all")
+    assert r["contradiction"] and not r["correct"]
 
 
 def test_check_answer_clause_break_leaves_honest_answers_alone():
@@ -733,16 +738,23 @@ def test_check_answer_comma_splice_or_contrast_after_a_denial_is_a_contradiction
         r = check_answer(text, OUTKAST_SRC, gold, "all")
         assert r["contradiction"] and not r["correct"], text
     # the two wordings from the security review, with Stankonia as the gold,
-    # also with the gold in quotes (a straight or curly single quote is part
-    # of the word as written; double quotes and "*" are not)
+    # also with the gold in quotes. RAW_WORD keeps a straight quote or a
+    # right curly quote (U+2019) at the start of a word, so the gold span
+    # starts at the quote; a left curly quote (U+2018), double quotes and "*"
+    # are punctuation before the word. A quote may stand apart, followed by a
+    # space (", ' Stankonia")
     for text in ("No Outkast album won the award, Stankonia won it [1].",
                  "None of the albums won, but Stankonia did [1].",
                  "No Outkast album won the award, 'Stankonia' won it [1].",
-                 "No Outkast album won the award, ‘Stankonia’ won it [1].",
+                 "No Outkast album won the award, \u2019Stankonia\u2019 won it [1].",
+                 "No Outkast album won the award, \u2018Stankonia\u2019 won it [1].",
                  "No Outkast album won the award, \"Stankonia\" won it [1].",
                  "No Outkast album won the award, *'Stankonia'* won it [1].",
                  "No Outkast album won the award, and 'Stankonia' won it [1].",
-                 "No Outkast album won the award,,'Stankonia' won it [1]."):
+                 "No Outkast album won the award,,'Stankonia' won it [1].",
+                 "No Outkast album won the award, ' Stankonia won it [1].",
+                 "No Outkast album won the award, '' Stankonia won it [1].",
+                 "No Outkast album won the award, * Stankonia * won it [1]."):
         r = check_answer(text, OUTKAST_SRC, ["Stankonia"], "all")
         assert r["contradiction"] and not r["correct"], text
     # must not change: commas that don't start a new clause, names after an
@@ -786,6 +798,126 @@ def test_check_answer_comma_search_is_linear():
         assert r["contradiction"] and not r["correct"], repr(filler[:8])
     # many comma-punctuated gold titles in the denial: every comma is skipped
     title = "Life, Times"
+    src = [{"metadata": {"title": title, "section": "Release"}, "text": f"{title} [1]."}]
+    text = "No album followed " + f"{title} and " * 10_000 + f"{title}. {title} was last [1]."
+    start = time.perf_counter()
+    r = check_answer(text, src, [title], "all")
+    assert time.perf_counter() - start < 2
+    assert r["correct"] and not r["contradiction"]
+
+
+PRODUCERS = ["DJ Premier", "Pete Rock", "Large Professor"]
+ILLMATIC_SRC = [{"metadata": {"title": "Illmatic", "section": "Production"},
+                 "text": "DJ Premier, Pete Rock, Large Professor, Q-Tip and L.E.S. produced it. "
+                         "Stankonia and Method Man are named for the test."}]
+
+
+def test_check_answer_an_exception_word_guards_only_its_own_list():
+    from hiphop_rag.evaluate import check_answer
+    # a capitalised title word is not an exception word, and a lowercase one
+    # (in a title the gold list doesn't hold, or as an ordinary word) only
+    # guards the list right after it: a gold string followed by a verb starts
+    # a new clause
+    for text in ("No album after Only Built 4 Cuban Linx, Stankonia won it [1].",
+                 "No album after But Not for Me, Stankonia won it [1].",
+                 "No album after Nothing but Love, Stankonia won it [1].",
+                 "No Outkast album won only on sales, Stankonia won on reviews [1].",
+                 "No Outkast album won except at the BET Awards, 'Stankonia' won it [1]."):
+        r = check_answer(text, OUTKAST_SRC, ["Stankonia"], "all")
+        assert r["contradiction"] and not r["correct"], text
+    for text in ("No one besides DJ Premier produced it, Pete Rock did [1].",
+                 "No one besides DJ Premier produced it, but Pete Rock remixed it [1]."):
+        r = check_answer(text, ILLMATIC_SRC, ["Pete Rock"], "all")
+        assert r["contradiction"] and not r["correct"], text
+    # must not change: the names after an exception word are its list
+    for text in ("No one besides DJ Premier, Pete Rock and Large Professor produced it [1].",
+                 "No producer other than DJ Premier, Pete Rock, and Large Professor is credited [1].",
+                 "No one besides DJ Premier, Pete Rock & Large Professor produced it [1].",
+                 "No one produced it besides DJ Premier, Pete Rock or Large Professor [1].",
+                 "No one but DJ Premier, Pete Rock, Large Professor; the rest is uncredited [1]."):
+        r = check_answer(text, ILLMATIC_SRC, PRODUCERS, "all")
+        assert r["correct"] and not r["contradiction"], text
+
+
+def test_check_answer_a_denial_that_includes_the_gold_is_a_contradiction():
+    from hiphop_rag.evaluate import check_answer
+    # "including X" (or "even X", "let alone X") puts X inside the set the
+    # denial covers, so the answer denies the gold
+    for text in ("None of the albums, including Stankonia, won [1].",
+                 "None of Outkast's albums including Stankonia won Album of the Year [1].",
+                 "No Outkast album, not even 'Stankonia', won it [1].",
+                 "No Outkast album won, let alone Stankonia [1]."):
+        r = check_answer(text, OUTKAST_SRC, ["Stankonia"], "all")
+        assert r["contradiction"] and not r["correct"], text
+    # must not change: an inclusion inside an exception list, a comparison
+    # ("like"), and a capitalised title word
+    r = check_answer("No one besides the Wu-Tang crew, including Method Man, produced it [1].",
+                     ILLMATIC_SRC, ["Method Man"], "all")
+    assert r["correct"] and not r["contradiction"]
+    r = check_answer("No other Outkast album sold like Stankonia [1].", OUTKAST_SRC, ["Stankonia"], "all")
+    assert r["correct"] and not r["contradiction"]
+    r = check_answer("No other album came after Even Stankonia [1].", OUTKAST_SRC, ["Stankonia"], "all")
+    assert r["correct"] and not r["contradiction"]
+
+
+def test_check_answer_comma_splice_that_starts_with_another_word_is_a_contradiction():
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Stankonia"]
+    # a denial, a comma, then a new clause whose first word is neither the
+    # gold nor a contrast word
+    for text in ("No Outkast album won the award, the winner was Stankonia [1].",
+                 "No Outkast album won the award, it was Stankonia [1].",
+                 "No Outkast album won the award, that honor went to Stankonia [1].",
+                 "No Outkast album won the award, and the award went to 'Stankonia' [1].",
+                 "Based on the sources, no Outkast album won, the sources name Stankonia [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert r["contradiction"] and not r["correct"], text
+    # must not change: a segment that attaches to the denial (subordinator,
+    # preposition, participle, exception word), a capitalised word, and a
+    # comma whose segment has no gold string
+    for text in ("No Outkast album won before 2004, in which year Stankonia was out [1].",
+                 "No Outkast album won before 2001, when Stankonia won [1].",
+                 "No other album came out that year, according to the page on Stankonia [1].",
+                 "No other album came out that year, except Stankonia [1].",
+                 "No other album came out that year, released or not, besides Stankonia [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert r["correct"] and not r["contradiction"], text
+    r = check_answer("No other producer is credited, produced entirely by DJ Premier [1].",
+                     ILLMATIC_SRC, ["DJ Premier"], "all")
+    assert r["correct"] and not r["contradiction"]
+
+
+def test_check_answer_round_four_comma_patterns_are_linear():
+    import time
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    later = ". Speakerboxxx/The Love Below won it [1]."
+    # near-misses of each new piece: attaching words that end in whitespace,
+    # a long first word before the gold, many attaching segments, inclusion
+    # words, many capitalised exception words, and long runs after a gold
+    # string inside an exception. True: the denial ends before the gold, so
+    # the later sentence is a contradiction; False: the opener names the gold
+    # in its own clause.
+    box = " Speakerboxxx/The Love Below"
+    for opener, contra in (("No Outkast album won, other" + " " * 200_000 + box, True),
+                           ("No Outkast album won, save" + " " * 200_000 + box, True),
+                           ("No Outkast album won, rather" + " " * 200_000 + box, True),
+                           ("No Outkast album won, let" + " " * 200_000, True),
+                           ("No Outkast album won, " + "x" * 200_000 + box, True),
+                           ("No Outkast album won, in" + box + ", in" * 50_000, False),
+                           ("No Outkast album won" + (", in" + box) * 8_000, False),
+                           ("No Outkast album won" + " even" * 40_000, True),
+                           ("No album after" + " Only Built," * 20_000, True),
+                           ("No one besides Dre," + box + " " * 200_000 + "x", True),
+                           ("No one besides Dre" + ("," + box + " and") * 6_000, False),
+                           ("No one besides Dre," + box + " -" * 100_000, False)):
+        text = opener + later
+        start = time.perf_counter()
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert time.perf_counter() - start < 2, repr(opener[:30])
+        assert r["contradiction"] == contra and r["correct"] != contra, repr(opener[:30])
+    # many exception words inside gold titles: every one is skipped
+    title = "Nothing but Love"
     src = [{"metadata": {"title": title, "section": "Release"}, "text": f"{title} [1]."}]
     text = "No album followed " + f"{title} and " * 10_000 + f"{title}. {title} was last [1]."
     start = time.perf_counter()

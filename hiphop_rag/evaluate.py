@@ -212,23 +212,59 @@ DENIAL = re.compile(
 # fixed width, so the search stays linear on long whitespace runs.
 CLAUSE_END = re.compile(r"[;:—]|--|\s[–-]\s")
 
-# A comma ends the denial's clause only where a new clause starts after it:
-# a contrast word ("None of the albums won, but Stankonia did") or a gold
-# string, optionally after and/but/yet/so and after punctuation such as
-# quotes or "*" (a comma splice: "No Outkast album won the award, Stankonia
-# won it"). A comma right before a gold string ends it even inside a list;
-# commas before other words (list items, "..., when X won", "..., including
-# X") don't. After an exception word in the denial ("No one besides DJ
-# Premier, Pete Rock and Large Professor ...") a comma never ends it: the
-# names that follow are the exception, not a new claim.
+# A comma ends the denial's clause where a new clause starts after it. Its
+# segment is the text up to the next comma. After optional and/but/yet/so and
+# punctuation such as quotes or "*", the comma ends the clause when one of
+# these follows:
+#   - a contrast word: "None of the albums won, but Stankonia did";
+#   - a gold string (a comma splice): "No Outkast album won the award,
+#     Stankonia won it". This holds even inside a list;
+#   - a lowercase word that doesn't attach the segment to the denial, with a
+#     gold string later in the segment: "..., the winner was Stankonia",
+#     "..., it was Stankonia", "..., not even Stankonia". Attaching words are
+#     ATTACH (subordinators, relative words, prepositions, exception words) and
+#     participles ending in -ing or -ed ("..., when X won", "..., including X",
+#     "..., released by X"). A capitalised word is a name or a title word, not
+#     the start of a clause.
+# After an exception word in the denial ("No one besides DJ Premier, Pete
+# Rock and Large Professor ..."), the names that follow are the exception,
+# not a new claim. There a comma ends the clause only before a contrast word,
+# or before a gold string that is followed by a word other than a list joiner
+# (and, or, nor, "&", a comma, the end), with no "and" or "or" right after the
+# comma: "No one besides Dre produced it, Premier won" ends it, "..., Pete Rock
+# and Large Professor ..." and "..., and Large Professor ..." don't. An
+# exception word counts only in lowercase and outside a gold string: the
+# "Only" in the title "Only Built 4 Cuban Linx" is not one.
 COMMA = re.compile(r",\s*")
 COMMA_CONTRAST = re.compile(r"(?:but|yet|however|though|although|instead|rather(?!\s+than))\b", re.I)
 COMMA_CONJ = re.compile(r"(?:and|but|yet|so)\s+", re.I)
-# The punctuation run after a comma, up to the next comma: that comma is a
-# candidate of its own, so the runs never overlap and the pass stays linear.
-NON_WORD = re.compile(r"[^\w\s,]*")
+# The punctuation and spaces after a comma, up to the next comma (", ' X"):
+# that comma is a candidate of its own, so the runs never overlap and the
+# pass stays linear.
+NON_WORD = re.compile(r"[^\w,]*")
 EXCEPTION = re.compile(r"\b(?:except|excepting|excluding|besides|other\s+than|apart\s+from|aside\s+from"
                        r"|save\s+for|but|only)\b", re.I)
+# Lowercase words that attach a comma's segment to the denial instead of
+# starting a new clause. Closed word classes only; participles are checked
+# by their ending.
+ATTACH = re.compile(
+    r"(?:when|whenever|while|whilst|where|wherever|whereas|as|since|because|after|before|until|till"
+    r"|unless|if|once|whether|which|who|whom|whose"
+    r"|about|above|across|against|along|amid|among|around|at|behind|below|beneath|beside|between"
+    r"|beyond|by|despite|down|during|for|from|in|inside|into|like|near|of|off|on|onto|out|outside"
+    r"|over|past|per|than|through|throughout|to|toward|towards|under|unlike|up|upon|via|with"
+    r"|within|without"
+    r"|except|excepting|excluding|besides|other\s+than|apart\s+from|aside\s+from|save\s+for|only"
+    r"|rather\s+than)\b")
+WORD = re.compile(r"\w+")
+# What may follow a list item inside an exception: a comma, "&", a clause
+# mark, the end, or and/or/nor.
+LIST_NEXT = re.compile(r"[^\w,&;:—–-]*(?:[,&;:—–-]|$|(?:and|or|nor)\b)", re.I)
+# Words that put the next item inside the set a denial covers: "None of the
+# albums, including Stankonia, won" denies that Stankonia won. Lowercase
+# only; "like" and "such as" also compare ("no album like Stankonia") and are
+# left out.
+INCLUSION = re.compile(r"\b(?:including|even|let\s+alone)\b")
 
 # A run of word characters as written (accents and apostrophes kept), so a
 # gold string's tokens can be mapped back to positions in the raw text.
@@ -260,15 +296,53 @@ def gold_spans(answers: list[str], text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def first_exception(text: str, pos: int, spans: list[tuple[int, int]]) -> int | None:
+    """Start of the first exception word (EXCEPTION) at or after pos that is
+    written in lowercase and lies outside every gold span (sorted), or None.
+    A capitalised "Only" or "But" mid-sentence is a title or name word
+    ("Only Built 4 Cuban Linx"), not an exception. One forward pass."""
+    j, covered_to = 0, -1
+    for e in EXCEPTION.finditer(text, pos):
+        while j < len(spans) and spans[j][0] <= e.start():
+            covered_to = max(covered_to, spans[j][1])
+            j += 1
+        if e.group()[0].islower() and covered_to <= e.start():
+            return e.start()
+    return None
+
+
+def denies_gold(clause: str, answers: list[str]) -> bool:
+    """The denial clause puts a gold string inside the set it denies: an
+    inclusion word (INCLUSION) right before it, after optional punctuation,
+    and no exception word before that ("None of the albums, including
+    Stankonia, won"; "No album won, not even Stankonia"). "No one besides
+    the RZA's crew, including Method Man, produced it" names Method Man in
+    the exception, so it doesn't count."""
+    m = DENIAL.match(clause)
+    if not m or not answers:
+        return False
+    spans = sorted(gold_spans(answers, clause))
+    if not spans:
+        return False
+    starts = [s for s, _ in spans]
+    exc = first_exception(clause, m.end(), spans)
+    for inc in INCLUSION.finditer(clause, m.end(), len(clause) if exc is None else exc):
+        run = NON_WORD.match(clause, inc.end())
+        i = bisect.bisect_left(starts, run.start())
+        if i < len(starts) and starts[i] <= run.end():
+            return True
+    return False
+
+
 def denial_clause(opener: str, answers: list[str] = ()) -> str:
     """The opener's denial clause: the opener cut at the first clause boundary
     after the denial words (DENIAL's match). Searching only after the match
     keeps a lead-in intact, so the cut can only shorten the opener. A boundary
     inside a gold string ("The Blueprint 2: The Gift & The Curse") is the
     title's own punctuation, not a clause break, and is skipped. Boundaries
-    are CLAUSE_END marks and the commas that COMMA_CONTRAST or a gold string
-    follows (see COMMA); each kind is found in one forward pass and the two
-    are merged in text order."""
+    are CLAUSE_END marks and the commas that start a new clause (see COMMA);
+    each kind is found in one forward pass and the two are merged in text
+    order."""
     m = DENIAL.match(opener)
     if not m:
         return opener
@@ -285,21 +359,44 @@ def denial_clause(opener: str, answers: list[str] = ()) -> str:
         for end in CLAUSE_END.finditer(opener, m.end()):
             yield end.start(), end.end()
 
+    def new_clause_word(pos: int) -> bool:
+        # a lowercase word that doesn't attach its segment to the denial
+        if pos >= len(opener) or not opener[pos].islower() or ATTACH.match(opener, pos):
+            return False
+        word = WORD.match(opener, pos)
+        return not (word and word.group().endswith(("ing", "ed")))
+
+    def breaks_at(c: re.Match, seg_end: int, in_exception: bool) -> bool:
+        after = c.end()
+        if COMMA_CONTRAST.match(opener, after):
+            return True
+        conj = COMMA_CONJ.match(opener, after)
+        run = NON_WORD.match(opener, conj.end() if conj else after)
+        # a gold span may start inside the punctuation run (RAW_WORD keeps a
+        # leading quote: 'Stankonia') or right after it
+        i = bisect.bisect_left(starts, run.start())
+        if i < len(starts) and starts[i] <= run.end():
+            if not in_exception:
+                return True
+            # inside an exception the gold is a list item unless a word other
+            # than a joiner follows it (the longest span starting there)
+            end = spans[bisect.bisect_right(starts, starts[i]) - 1][1]
+            return not conj and not LIST_NEXT.match(opener, end)
+        # a gold string later in the segment, after a word that starts a clause
+        return (not in_exception and i < len(starts) and starts[i] < seg_end
+                and new_clause_word(run.end()))
+
     def comma_breaks():
-        exc = EXCEPTION.search(opener, m.end())
-        for c in COMMA.finditer(opener, m.end(), exc.start() if exc else len(opener)):
-            after = c.end()
-            if COMMA_CONTRAST.match(opener, after):
-                yield c.start(), c.start() + 1
-                continue
-            conj = COMMA_CONJ.match(opener, after)
-            run = NON_WORD.match(opener, conj.end() if conj else after)
+        commas = COMMA.finditer(opener, m.end())
+        c = next(commas, None)
+        if c:
             load_spans()
-            # a gold span may start inside the punctuation run (RAW_WORD
-            # keeps a leading quote: 'Stankonia') or right after it
-            i = bisect.bisect_left(starts, run.start())
-            if i < len(starts) and starts[i] <= run.end():
+            exc = first_exception(opener, m.end(), spans)
+        while c:
+            nxt = next(commas, None)
+            if breaks_at(c, nxt.start() if nxt else len(opener), exc is not None and exc < c.start()):
                 yield c.start(), c.start() + 1
+            c = nxt
 
     j, covered_to = 0, -1   # furthest end of the spans that start before the mark
     for start, end in heapq.merge(clause_ends(), comma_breaks()):
@@ -365,10 +462,14 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
                    colon or dash ("No Outkast album won; Speakerboxxx/The
                    Love Below won it"), and after a lead-in ending in a comma
                    or a colon ("Based on the sources: no ..."), and after a
-                   comma that starts a new clause: a contrast word or the
-                   gold string itself ("None of the albums won, but
+                   comma that starts a new clause: a contrast word, the gold
+                   string itself, or a lowercase non-attaching word before
+                   it (see COMMA): "None of the albums won, but
                    Speakerboxxx/The Love Below did"; "No Outkast album won
-                   the award, Speakerboxxx/The Love Below won it"). Punctuation
+                   the award, Speakerboxxx/The Love Below won it"; "...,
+                   the winner was Speakerboxxx/The Love Below". Also when
+                   the denial puts the gold inside what it denies ("None of
+                   the albums, including Stankonia, won"). Punctuation
                    inside a gold title ("The Blueprint 2: The Gift & The
                    Curse") doesn't end the denial. It is never counted
                    correct. False
@@ -384,7 +485,8 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     clause = denial_clause(opener, answers)
     rest = text.strip()[len(clause):]   # the clause is a prefix of the stripped text
     stated_later = set(gold_found(answers, rest)) - set(gold_found(answers, clause))
-    contradiction = not refused and bool(DENIAL.match(opener)) and bool(stated_later)
+    contradiction = not refused and bool(DENIAL.match(opener)) and (
+        bool(stated_later) or denies_gold(clause, answers))
     # An answer that names the gold string while declining part of the question
     # ("the sources say Madlib produced beats but not who produced most") is
     # not counted correct.
