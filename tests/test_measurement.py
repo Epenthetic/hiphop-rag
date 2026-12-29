@@ -227,19 +227,36 @@ def _stage1(qid="wdu-Q2-P19", leak=("Savannah",)):
 
 
 def test_check_context_drops_answers_any_setting_retrieves_and_gated_questions():
+    names = lambda q: ["Savannah", "Savannah, Georgia"]   # noqa: E731
     def contexts(question):
         return [("rag", "Big Boi Introduction He grew up in the South."),
                 ("rag", "Big Boi Early life He moved to Savannah, Georgia at 14.")]  # one wide setting has it
-    kept, dropped = wikidata.check_context([_stage1()], contexts)
+    kept, dropped = wikidata.check_context([_stage1()], contexts, names)
     assert kept == [] and dropped["in retrieved context"] == 1
-    kept, dropped = wikidata.check_context([_stage1()], lambda q: [("rag", "nothing here"), ("gated", "")])
+    kept, dropped = wikidata.check_context([_stage1()], lambda q: [("rag", "nothing here"), ("gated", "")],
+                                           names)
     assert kept == [] and dropped["gated"] == 1
-    kept, _ = wikidata.check_context([_stage1()], lambda q: [("rag", "Big Boi grew up in the South.")])
+    kept, _ = wikidata.check_context([_stage1()], lambda q: [("rag", "Big Boi grew up in the South.")], names)
     assert kept == [{**_stage1(), "stage": 2}]
     with pytest.raises(ValueError):
-        wikidata.check_context(kept, lambda q: [])                 # already checked
+        wikidata.check_context(kept, lambda q: [], names)                 # already checked
     with pytest.raises(ValueError):
-        wikidata.check_context([{**_stage1(), "answerable": True}], lambda q: [])
+        wikidata.check_context([{**_stage1(), "answerable": True}], lambda q: [], names)
+
+
+def test_check_context_matches_every_alias_like_stage_one():
+    # "ATL" is shorter than the leak-answer filter, but a source saying "ATL"
+    # answers the question with a citation, so the question is dropped
+    _, _, data = _wikidata_fixture()
+    line = {**_stage1("wdu-Q7-P19", ("Atlanta",)), "question": "Where was Andre 3000 born?"}
+    assert wikidata.fact_names(data, line["id"]) == ["Atlanta", "ATL"]
+    kept, dropped = wikidata.check_context([line], lambda q: [("rag", "Andre 3000 grew up in ATL.")],
+                                           lambda q: wikidata.fact_names(data, q["id"]))
+    assert kept == [] and dropped["in retrieved context"] == 1
+    with pytest.raises(ValueError, match="not in the Wikidata cache"):
+        wikidata.fact_names(data, "wdu-Q99-P19")
+    with pytest.raises(ValueError, match="not in the Wikidata cache"):
+        wikidata.fact_names(data, "wdu-Q2-P999")
 
 
 def test_run_unanswerable_stages_are_offline_and_never_overwrite(cfg, tmp_path, offline):
@@ -271,6 +288,16 @@ def test_run_unanswerable_stages_are_offline_and_never_overwrite(cfg, tmp_path, 
     with pytest.raises(wikidata.StageError, match="--exclude"):
         wikidata.run_unanswerable(cfg, tmp_path / "s4.jsonl", 0, 0, [excl], stage1_file=s1)
     assert not (tmp_path / "s3.jsonl").exists() and not (tmp_path / "s4.jsonl").exists()
+    # stage 2 re-reads the names from the cache: no cache, or a fact it lacks, is refused
+    (cfg.data_dir / "wikidata.json").write_text(json.dumps({**data, "facts": {}}), encoding="utf-8")
+    with pytest.raises(wikidata.StageError, match="not in the Wikidata cache"):
+        wikidata.run_unanswerable(cfg, tmp_path / "s5.jsonl", 0, 0, stage1_file=s1,
+                                  contexts=lambda q: [("rag", "")])
+    (cfg.data_dir / "wikidata.json").unlink()
+    with pytest.raises(wikidata.StageError, match="wikidata.json not found"):
+        wikidata.run_unanswerable(cfg, tmp_path / "s6.jsonl", 0, 0, stage1_file=s1,
+                                  contexts=lambda q: [("rag", "")])
+    assert not (tmp_path / "s5.jsonl").exists() and not (tmp_path / "s6.jsonl").exists()
 
 
 def test_candidate_contexts_covers_every_loop_setting(cfg, offline):

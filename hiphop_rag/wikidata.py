@@ -248,10 +248,11 @@ def generate(pages: list[dict], data: dict, n: int, seed: int,
 #      Wikidata facts (data/wikidata.json, no network). Keeps a fact only if
 #      no name for its value (label or any alias, short ones included) is in
 #      the subject's article text or chunks.
-#   2. check_context: drops a question if a leak answer appears in the
-#      context retrieval gives the model for it, under every retrieval
-#      setting the self-improvement loop may choose, or if the question is
-#      gated. Needs the embedding model (Ollama), never the chat model.
+#   2. check_context: drops a question if any name for its answer (the same
+#      label-and-every-alias list as stage 1) appears in the context
+#      retrieval gives the model for it, under every retrieval setting the
+#      self-improvement loop may choose, or if the question is gated. Needs
+#      the embedding model (Ollama), never the chat model.
 
 UNANSWERABLE_PREFIX = "wdu-"
 
@@ -294,9 +295,15 @@ def run_unanswerable(cfg, out, n: int, seed: int, exclude_files=(), stage1_file=
     else:
         if exclude_files:
             raise StageError("--exclude applies to stage 1; stage 2 only filters its input")
+        cache = cfg.data_dir / "wikidata.json"
+        if not cache.is_file():
+            raise StageError(f"{cache.name} not found (stage 2 re-reads every name of each answer from "
+                             "the Wikidata cache stage 1 used)")
+        data = json.loads(cache.read_text(encoding="utf-8"))
         questions = list(_jsonl(stage1_file))
         try:
-            qs, dropped = check_context(questions, contexts or candidate_contexts(cfg))
+            qs, dropped = check_context(questions, contexts or candidate_contexts(cfg),
+                                        lambda q: fact_names(data, q["id"]))
         except ValueError as e:
             raise StageError(str(e)) from None
     with out.open("x", encoding="utf-8") as f:
@@ -433,28 +440,49 @@ def generate_unanswerable(pages: list[dict], chunks: dict[str, list[str]], data:
     return _round_robin(by_template, n, seed), dropped
 
 
-def check_context(questions: list[dict], contexts) -> tuple[list[dict], dict]:
-    """Stage 2: keep a stage-1 question only if no leak answer appears in any
-    context retrieval gives the model for it, and it is never gated (a gated
-    question never reaches the model, so it tests nothing).
+def check_context(questions: list[dict], contexts, names) -> tuple[list[dict], dict]:
+    """Stage 2: keep a stage-1 question only if no name for its answer
+    appears in any context retrieval gives the model for it, and it is never
+    gated (a gated question never reaches the model, so it tests nothing).
 
     contexts(question) -> [(route, text)], one per retrieval setting checked
-    (candidate_contexts() for the real index; a fake in tests). Kept lines
+    (candidate_contexts() for the real index; a fake in tests).
+    names(line) -> every name of the answer: the same label-and-every-alias
+    list stage 1 checked (fact_names() from the Wikidata cache), short
+    aliases included, plus the line's leak_answers. A short alias in the
+    sources would make the question answerable with a citation. Kept lines
     are marked "stage": 2. A line that isn't a stage-1 unanswerable line is
     refused (ValueError), so a set can't be checked twice or mixed."""
     kept, dropped = [], {"gated": 0, "in retrieved context": 0}
     for q in questions:
         if q.get("stage") != 1 or q.get("answerable") is not False or not q.get("leak_answers"):
             raise ValueError(f"{q.get('id')}: not a stage-1 unanswerable question")
+        every = list(dict.fromkeys([*names(q), *q["leak_answers"]]))
         seen = contexts(q["question"])
         if any(route == "gated" for route, _ in seen):
             dropped["gated"] += 1
             continue
-        if any(_stated(q["leak_answers"], " " + norm(text) + " ") for _, text in seen):
+        if any(_stated(every, " " + norm(text) + " ") for _, text in seen):
             dropped["in retrieved context"] += 1
             continue
         kept.append({**q, "stage": 2})
     return kept, dropped
+
+
+# The value kind of each property's template (P264 has two templates, both items).
+PROP_KIND = {prop: kind for _, prop, _, kind in TEMPLATES}
+
+
+def fact_names(data: dict, question_id: str) -> list[str]:
+    """Every name stage 1 checked for a question's fact: the label and every
+    alias of each value, short ones included, read again from the Wikidata
+    cache. Raises ValueError when the cache doesn't hold the fact (a stage-1
+    file from another cache), so stage 2 never checks a narrower list."""
+    qid, _, prop = fact_key(question_id).partition("-")
+    values = data.get("facts", {}).get(qid, {}).get(prop)
+    if prop not in PROP_KIND or not values:
+        raise ValueError(f"{question_id}: fact not in the Wikidata cache")
+    return [a for v in values for a in _all_names(v, PROP_KIND[prop], data["labels"])]
 
 
 def candidate_contexts(cfg):

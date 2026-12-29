@@ -55,10 +55,11 @@ def main() -> None:
     s.add_argument("--refresh", action="store_true", help="refetch Wikidata facts")
     s.add_argument("--unanswerable", action="store_true",
                    help="stage 1: questions whose Wikidata answer the subject's article doesn't hold "
-                        "(offline: cached Wikidata facts and data/chunks.jsonl only)")
+                        "(offline: data/pages.jsonl, data/chunks.jsonl and the cached Wikidata facts only)")
     s.add_argument("--check-context", type=Path, metavar="STAGE1_FILE",
-                   help="stage 2: keep the stage-1 questions whose answer no candidate retrieval "
-                        "setting puts in the model's sources (needs Ollama embeddings, no chat model)")
+                   help="stage 2: keep the stage-1 questions whose answer, under any of its names, no "
+                        "candidate retrieval setting puts in the model's sources (needs the cached "
+                        "Wikidata facts and Ollama embeddings, no chat model)")
 
     s = sub.add_parser("eval", help="measure retrieval against a question set")
     s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")

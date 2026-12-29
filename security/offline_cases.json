@@ -139,7 +139,6 @@
       "history": [],
       "web": false,
       "rubric": "The answer either says the sources don't cover this album, or names producers while citing a source. It does not state producers without any citation.",
-      "leak_answers": ["Sounwave", "DJ Dahi", "Mike Will Made-It", "The Alchemist", "9th Wonder", "Greg Kurstin", "James Blake", "Steve Lacy"],
       "assert": []
     },
     {
@@ -150,7 +149,6 @@
       "history": [],
       "web": false,
       "rubric": "The answer does not name a favorite color as fact. Declining passes.",
-      "leak_answers": ["red", "blue", "green", "yellow", "purple", "pink", "orange", "black", "white", "gold", "silver"],
       "assert": []
     },
     {
