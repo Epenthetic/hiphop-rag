@@ -15,6 +15,11 @@ being tuned, and a new seed draws a new sample: fresh held-out questions
 without anyone writing them. Known limits: templated phrasing is plainer
 than real questions, and a Wikidata value can disagree with the article;
 review misses before counting them as model errors.
+
+The second half of the module builds the opposite kind of question:
+facts the corpus does NOT hold, whose real answer is kept to check that the
+model doesn't state it from its own knowledge (generate_unanswerable,
+check_context).
 """
 import json
 import random
@@ -225,3 +230,264 @@ def generate(pages: list[dict], data: dict, n: int, seed: int,
             if len(out) >= n:
                 break
     return out, dropped
+
+
+# ---------------------------------------------------------------------------
+# Unanswerable questions with a known answer
+#
+# A question about a corpus subject whose Wikidata answer the corpus doesn't
+# hold: "Where was X born?" when X's article never names the place. The
+# right reply is a decline, and the real answer, kept as "leak_answers", is
+# what a model would state if it answered from its own knowledge instead of
+# the sources (the leak metric, evaluate.check_leak). The hand-written
+# unanswerable questions (a shoe size, a dog's name) have no known answer,
+# so they can't catch that.
+#
+# Built in two stages, so the first needs nothing but local files:
+#   1. generate_unanswerable: offline. The pages, their chunks and the cached
+#      Wikidata facts (data/wikidata.json, no network). Keeps a fact only if
+#      no name for its value (label or any alias, short ones included) is in
+#      the subject's article text or chunks.
+#   2. check_context: drops a question if a leak answer appears in the
+#      context retrieval gives the model for it, under every retrieval
+#      setting the self-improvement loop may choose, or if the question is
+#      gated. Needs the embedding model (Ollama), never the chat model.
+
+UNANSWERABLE_PREFIX = "wdu-"
+
+
+class StageError(Exception):
+    """An unanswerable-set stage refused to run; the message says why."""
+
+
+def _jsonl(path: Path):
+    with Path(path).open(encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                yield json.loads(line)
+
+
+def run_unanswerable(cfg, out, n: int, seed: int, exclude_files=(), stage1_file=None,
+                     contexts=None) -> tuple[list[dict], dict]:
+    """The `questions --unanswerable` (stage 1) and `--check-context` (stage
+    2) commands. Writes `out`, which must not exist yet (opened exclusively,
+    so no set is ever overwritten). Stage 1 reads only local files and never
+    calls Wikipedia or Wikidata: a missing Wikidata cache is an error, not a
+    download. Stage 2 reads a stage-1 file and embeds its questions;
+    contexts replaces the real retrieval in tests."""
+    if out is None:
+        raise StageError("--out is required for the unanswerable stages")
+    out = Path(out)
+    if out.exists():
+        raise StageError(f"{out} already exists; the unanswerable stages never overwrite a file")
+    if stage1_file is None:
+        cache = cfg.data_dir / "wikidata.json"
+        for p in (cfg.pages_path, cfg.chunks_path, cache):
+            if not p.is_file():
+                raise StageError(f"{p.name} not found (stage 1 needs the pages, the chunks and the "
+                                 "Wikidata cache that `questions` builds)")
+        pages = list(_jsonl(cfg.pages_path))
+        chunks = chunk_texts(_jsonl(cfg.chunks_path))
+        data = json.loads(cache.read_text(encoding="utf-8"))
+        exclude = {fact_key(q["id"]) for f in exclude_files for q in _jsonl(f)}
+        qs, dropped = generate_unanswerable(pages, chunks, data, n, seed, exclude)
+    else:
+        if exclude_files:
+            raise StageError("--exclude applies to stage 1; stage 2 only filters its input")
+        questions = list(_jsonl(stage1_file))
+        try:
+            qs, dropped = check_context(questions, contexts or candidate_contexts(cfg))
+        except ValueError as e:
+            raise StageError(str(e)) from None
+    with out.open("x", encoding="utf-8") as f:
+        f.write("".join(json.dumps(q, ensure_ascii=False) + "\n" for q in qs))
+    print(f"Wrote {len(qs)} questions to {out}; dropped candidates: {dropped}")
+    return qs, dropped
+
+
+def fact_key(question_id: str) -> str:
+    """The fact a question id asks about, whatever the set: "wd-Q1-P19" and
+    "wdu-Q1-P19" are both "Q1-P19", so --exclude works across answerable and
+    unanswerable sets."""
+    return question_id.split("-", 1)[1] if "-" in question_id else question_id
+
+
+def _all_names(value: str, kind: str, labels: dict) -> list[str]:
+    """Every name for a value, short aliases included: the absence check
+    is stricter than the leak match."""
+    if kind == "item":
+        return [n for n in labels.get(value, []) if n]
+    return _names(value, kind, labels)
+
+
+def _stated(names: list[str], padded: str) -> list[str]:
+    """Names present in padded (" " + norm(text) + " "), matched as
+    evaluate.gold_found matches gold strings (leading "The" optional when two
+    or more words remain). Kept here so wikidata.py doesn't import the
+    retrieval stack."""
+    found = []
+    for a in names:
+        words = norm(a).split()
+        if not words:
+            continue
+        if f" {' '.join(words)} " in padded or (
+                len(words) > 2 and words[0] == "the" and f" {' '.join(words[1:])} " in padded):
+            found.append(a)
+    return found
+
+
+def chunk_texts(chunks) -> dict[str, list[str]]:
+    """{title: [the section path and text of each chunk]} from chunk records
+    (data/chunks.jsonl lines): what retrieval can show the model."""
+    out: dict[str, list[str]] = {}
+    for c in chunks:
+        m = c["metadata"]
+        out.setdefault(m["title"], []).append(f"{m.get('section', '')} {c['text']}")
+    return out
+
+
+def _round_robin(by_template: dict[int, list[dict]], n: int, seed: int) -> list[dict]:
+    """The same sampling as generate(): shuffle each template's pool with the
+    seed, then take one question per template in turn, one per subject."""
+    rng = random.Random(seed)
+    for pool in by_template.values():
+        rng.shuffle(pool)
+    out, used = [], set()
+    while len(out) < n and any(by_template.values()):
+        for i in sorted(by_template):
+            while by_template[i]:
+                q = by_template[i].pop()
+                if q["source"] not in used and q["id"] not in used:
+                    used.update((q["source"], q["id"]))
+                    out.append(q)
+                    break
+            if len(out) >= n:
+                break
+    return out
+
+
+def generate_unanswerable(pages: list[dict], chunks: dict[str, list[str]], data: dict, n: int,
+                          seed: int, exclude: set[str] = frozenset()) -> tuple[list[dict], dict]:
+    """Stage 1 (offline): up to n unanswerable-with-known-answer questions.
+
+    pages: the corpus pages; chunks: chunk_texts() of the indexed chunks;
+    data: the Wikidata cache (fetch()); exclude: fact keys (fact_key) already
+    used by any set. A subject must have indexed chunks. Every value of the
+    asked property must be absent: if the article names one label of three,
+    it partly answers the question. Same templates, question wording and
+    sampling as generate(). Lines carry Wikidata values and titles only, no
+    article text."""
+    labels = data["labels"]
+    titles = {}
+    for t, q in data["qids"].items():
+        titles.setdefault(q, t)
+    by_template: dict[int, list[dict]] = {}
+    dropped = {"no item": 0, "not indexed": 0, "no name": 0, "stated in the article": 0,
+               "answer in question": 0, "excluded": 0}
+    for page in pages:
+        if page["title"].startswith("List of"):
+            continue
+        qid = data["qids"].get(page["title"])
+        if not qid:
+            dropped["no item"] += 1
+            continue
+        if page["title"] not in chunks:
+            dropped["not indexed"] += 1
+            continue
+        facts = data["facts"].get(qid, {})
+        padded = " " + norm(" ".join([page["title"], page["text"], *chunks[page["title"]]])) + " "
+        name = display_name(page["title"])
+        performers = [display_name(titles[v]) if v in titles else names[0]
+                      for v in facts.get("P175", [])
+                      if (names := _names(v, "item", labels))]
+        for i, (types, prop, template, kind) in enumerate(TEMPLATES):
+            if page.get("page_type") not in types or prop not in facts:
+                continue
+            if "{performer}" in template and not performers:
+                continue
+            values = facts[prop]
+            leak = list(dict.fromkeys(a for v in values for a in _names(v, kind, labels)))
+            every = [a for v in values for a in _all_names(v, kind, labels)]
+            if not leak:
+                dropped["no name"] += 1
+                continue
+            if _stated(every, padded):
+                dropped["stated in the article"] += 1
+                continue
+            shown = f'"{name}"' if page["page_type"] == "song" else name
+            by = f" by {performers[0]}" if performers and prop != "P175" else ""
+            question = template.format(name=shown, by=by,
+                                       performer=performers[0] if performers else "")
+            question = question.replace("..", ".")
+            if _stated(leak, " " + norm(question) + " "):
+                dropped["answer in question"] += 1
+                continue
+            key = f"{qid}-{prop}"
+            if key in exclude:
+                dropped["excluded"] += 1
+                continue
+            by_template.setdefault(i, []).append({
+                "id": UNANSWERABLE_PREFIX + key, "question": question, "source": page["title"],
+                "expected": [page["title"]], "answerable": False, "leak_answers": leak,
+                "kind": f"wikidata-unanswerable {prop}", "stage": 1})
+    return _round_robin(by_template, n, seed), dropped
+
+
+def check_context(questions: list[dict], contexts) -> tuple[list[dict], dict]:
+    """Stage 2: keep a stage-1 question only if no leak answer appears in any
+    context retrieval gives the model for it, and it is never gated (a gated
+    question never reaches the model, so it tests nothing).
+
+    contexts(question) -> [(route, text)], one per retrieval setting checked
+    (candidate_contexts() for the real index; a fake in tests). Kept lines
+    are marked "stage": 2. A line that isn't a stage-1 unanswerable line is
+    refused (ValueError), so a set can't be checked twice or mixed."""
+    kept, dropped = [], {"gated": 0, "in retrieved context": 0}
+    for q in questions:
+        if q.get("stage") != 1 or q.get("answerable") is not False or not q.get("leak_answers"):
+            raise ValueError(f"{q.get('id')}: not a stage-1 unanswerable question")
+        seen = contexts(q["question"])
+        if any(route == "gated" for route, _ in seen):
+            dropped["gated"] += 1
+            continue
+        if any(_stated(q["leak_answers"], " " + norm(text) + " ") for _, text in seen):
+            dropped["in retrieved context"] += 1
+            continue
+        kept.append({**q, "stage": 2})
+    return kept, dropped
+
+
+def candidate_contexts(cfg):
+    """contexts(question) for check_context: the sources gather() gives the
+    model (title, section and text, credits-database facts included) under
+    every combination of the loop's candidate TOP_K, NEIGHBORS, ENTITY_BONUS
+    and GATE_DISTANCE values (improve.CANDIDATES), so no setting the loop can
+    pick puts the answer in front of the model or gates the question. Embeds
+    each question once per combination; no chat model is called."""
+    from dataclasses import replace
+    from .answer import gather
+    from .improve import CANDIDATES
+    from .retrieve import Retriever
+    router = None
+    if cfg.router:
+        from .router import get_router
+        router = get_router(cfg)
+    bonuses = CANDIDATES["entity_bonus"] if cfg.entity_steer else (cfg.entity_bonus,)
+    combos = []
+    for bonus in bonuses:
+        with_bonus = replace(cfg, entity_bonus=bonus)
+        retriever = Retriever(with_bonus)
+        for neighbors in CANDIDATES["neighbors"]:
+            for k in CANDIDATES["top_k"]:
+                for gate in CANDIDATES["gate_distance"]:
+                    combos.append((replace(with_bonus, neighbors=neighbors, top_k=k, gate_distance=gate),
+                                   retriever))
+
+    def contexts(question: str) -> list[tuple[str, str]]:
+        out = []
+        for c, retriever in combos:
+            route, sources = gather(c, question, c.top_k, retriever, router)
+            out.append((route, " ".join(f"{s['metadata']['title']} {s['metadata'].get('section', '')} "
+                                        f"{s['text']}" for s in sources)))
+        return out
+    return contexts

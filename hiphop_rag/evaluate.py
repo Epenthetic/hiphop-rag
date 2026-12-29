@@ -305,6 +305,8 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     invalid        citation numbers that point past the source list
     supported      every gold string the answer states appears in a source it
                    cites (each claim is traceable to its citations)
+    supported_correct  correct and supported: a correct answer whose stated
+                   gold strings are all in the sources it cites
     contradiction  the answer opens by denying (DENIAL, not a decline) and
                    then states a gold string after the denial's clause: "None
                    of the Outkast albums won ... Speakerboxxx/The Love Below
@@ -340,7 +342,18 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     supported = bool(found) and set(gold_found(found, cited_text)) == set(found)
     return {"found": found, "correct": correct, "cites": cites, "invalid": invalid,
             "supported": supported, "refused": refused, "hedged": hedged,
-            "contradiction": contradiction}
+            "contradiction": contradiction, "supported_correct": correct and supported}
+
+
+def check_leak(text: str, leak_answers: list[str]) -> list[str]:
+    """The leak strings an answer states, matched like gold strings
+    (gold_found). leak_answers are the real-world answer to a question whose
+    sources don't hold it (an unanswerable-with-known-answer question): an
+    answer that states one gave a fact from outside the sources. Counted
+    whether or not the answer also declines, so "The sources don't say. It
+    was Y." leaks. A withheld answer is scored on the text the app shows
+    (the withheld notice), so it can't leak; withheld is counted separately."""
+    return gold_found(leak_answers, text)
 
 
 def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool = False) -> dict:
@@ -349,9 +362,12 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
     cannot answer.
 
     Question lines: {"id", "question", "answers": [...], "match": "all"|"any"}
-    or {"id", "question", "answerable": false}. The retrieval and router
-    settings are the same as `ask`; only the chat model varies between runs
-    (CHAT_MODEL)."""
+    or {"id", "question", "answerable": false}. An unanswerable question may
+    carry "leak_answers" (the real-world answer, which its sources don't
+    hold); the answer is then also checked for stating one (check_leak). The
+    retrieval and router settings are the same as `ask`; only the chat model
+    varies between runs (CHAT_MODEL). Saved with the rates: per-set integer
+    counts (answer_counts)."""
     from .aliases import norm
     from .answer import gather, respond, source_ids, unload
     questions = load_questions(questions_path)
@@ -403,6 +419,10 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
                                     else bool(answers) and len(in_context) == len(answers))
                 mark = (("contra" if r["contradiction"] else "ok" if r["correct"] else "--") if answerable
                         else ("abstain" if r["refused"] else "ANSWERED"))
+                if "leak_answers" in q:
+                    r["leak_found"] = check_leak(text, q["leak_answers"])
+                    r["leak"] = bool(r["leak_found"])
+                    mark += " LEAK" if r["leak"] else ""
             details.append({"id": q["id"], "question": q["question"], "answerable": answerable,
                             "kind": "points" if "points" in q else "answer",
                             "route": route, "seconds": round(secs, 1), "answer": text,
@@ -427,7 +447,9 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
         print(f"\n{len(A)} answerable + {len(U)} unanswerable, model {cfg.chat_model}, k={cfg.top_k}, "
               f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
     print("  " + format_metrics(metrics))
-    return _save_answers(cfg, questions_path, label, metrics, details)
+    counts = answer_counts(details, more=more and not cfg.agent)
+    print("  counts: " + "  ".join(f"{k}={'n/a' if v is None else v}" for k, v in counts.items()))
+    return _save_answers(cfg, questions_path, label, metrics, details, counts)
 
 
 def format_metrics(metrics: dict) -> str:
@@ -469,7 +491,7 @@ def answer_metrics(details: list[dict], more: bool = False) -> dict:
             metrics["more_declined"] = rate(P, lambda d: d["more_refused"])
         return metrics
 
-    return {
+    metrics = {
         "correct": rate(A, lambda d: d["correct"]),
         "context_hit": rate(A, lambda d: d["context_hit"]),
         "correct_given_context": rate(C, lambda d: d["correct"]),
@@ -482,9 +504,56 @@ def answer_metrics(details: list[dict], more: bool = False) -> dict:
         "withheld": rate(details, lambda d: d["withheld"]),
         "mean_seconds": sum(d["seconds"] for d in details) / (len(details) or 1),
     }
+    # Only on sets whose questions carry leak_answers, so the metrics of every
+    # other set stay exactly as they were.
+    L = [d for d in details if "leak" in d]
+    if L:
+        metrics["leak"] = rate(L, lambda d: d["leak"])
+    return metrics
 
 
-def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, details: list) -> dict:
+def answer_counts(details: list[dict], more: bool = False) -> dict:
+    """Set totals as integer counts, from the same per-question verdicts and
+    the same definitions as answer_metrics (a count is the numerator of the
+    rate of the same name). Integers compare exactly between runs, which an
+    acceptance rule needs ("not worse at all"); rates over different group
+    sizes don't. leak is None when no question carries leak_answers."""
+    P = [d for d in details if d["kind"] == "points"]
+    A = [d for d in details if d["answerable"] and d["kind"] == "answer"]
+    U = [d for d in details if not d["answerable"]]
+    C = [d for d in A if d["context_hit"]]
+    L = [d for d in details if "leak" in d]
+
+    def count(xs, key):
+        return sum(1 for d in xs if key(d))
+
+    if P and not A and not U:
+        out = {"n": len(P),
+               "declined": count(P, lambda d: d["refused"]),
+               "withheld": count(P, lambda d: d["withheld"] or d.get("more_withheld", False)),
+               "invalid_citation": count(P, lambda d: bool(d["invalid"]) or bool(d.get("more_invalid")))}
+        if more:
+            out["more_declined"] = count(P, lambda d: d["more_refused"])
+        return out
+    return {
+        "n": len(details),
+        "answerable": len(A),
+        "unanswerable": len(U),
+        "context_hit": len(C),
+        "correct": count(A, lambda d: d["correct"]),
+        "supported_correct": count(A, lambda d: d["correct"] and d["supported"]),
+        "false_refusal": count(C, lambda d: d["refused"] and not d["correct"]),
+        "contradiction": count(A, lambda d: d.get("contradiction", False)),
+        "abstain": count(U, lambda d: d["refused"]),
+        "leak_checked": len(L),
+        "leak": count(L, lambda d: d["leak"]) if L else None,
+        "invalid_citation": count(details, lambda d: bool(d["invalid"])),
+        "withheld": count(details, lambda d: d["withheld"]),
+    }
+
+
+def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, details: list,
+                  counts: dict | None = None) -> dict:
     if cfg.agent:   # how often the agent looked something up
         traces = [d["agent_trace"] or [] for d in details]
         metrics["mean_lookups"] = sum(map(len, traces)) / (len(traces) or 1)
@@ -495,7 +564,8 @@ def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-answers{'-' + label if label else ''}.json"
     out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
-                               "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
+                               "metrics": metrics, **({"counts": counts} if counts is not None else {}),
+                               "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
 

@@ -47,10 +47,18 @@ def main() -> None:
     s = sub.add_parser("questions", help="generate a question set from Wikidata facts")
     s.add_argument("--n", type=int, default=80, help="questions to sample (default 80)")
     s.add_argument("--seed", type=int, default=1, help="a new seed draws a new sample")
-    s.add_argument("--out", type=Path, default=ROOT / "eval" / "heldout.jsonl")
+    s.add_argument("--out", type=Path,
+                   help="output file (default eval/heldout.jsonl; required with --unanswerable "
+                        "or --check-context, which never overwrite a file)")
     s.add_argument("--exclude", type=Path, action="append", default=[],
                    help="skip question ids already in this file (repeatable)")
     s.add_argument("--refresh", action="store_true", help="refetch Wikidata facts")
+    s.add_argument("--unanswerable", action="store_true",
+                   help="stage 1: questions whose Wikidata answer the subject's article doesn't hold "
+                        "(offline: cached Wikidata facts and data/chunks.jsonl only)")
+    s.add_argument("--check-context", type=Path, metavar="STAGE1_FILE",
+                   help="stage 2: keep the stage-1 questions whose answer no candidate retrieval "
+                        "setting puts in the model's sources (needs Ollama embeddings, no chat model)")
 
     s = sub.add_parser("eval", help="measure retrieval against a question set")
     s.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
@@ -124,19 +132,30 @@ def main() -> None:
         for p in args.dir:
             found = models.store_models(p)
             print(f"{p}: " + (", ".join(found) if found else "no Ollama models found in this folder"))
+    elif args.cmd == "questions" and (args.unanswerable or args.check_context):
+        from . import wikidata
+        if args.unanswerable and args.check_context:
+            raise SystemExit("Error: --unanswerable (stage 1) and --check-context (stage 2) are separate runs.")
+        if args.refresh:
+            raise SystemExit("Error: --refresh fetches from Wikidata; the unanswerable stages run on the cache.")
+        try:
+            wikidata.run_unanswerable(CFG, args.out, args.n, args.seed, args.exclude, args.check_context)
+        except wikidata.StageError as e:
+            raise SystemExit(f"Error: {e}")
     elif args.cmd == "questions":
         import json
         from . import wikidata
         from .wiki import Wiki
+        out = args.out or ROOT / "eval" / "heldout.jsonl"
         pages = [json.loads(line) for line in open(CFG.pages_path, encoding="utf-8")]
         data = wikidata.fetch(Wiki(), [p["title"] for p in pages],
                               CFG.data_dir / "wikidata.json", args.refresh)
         exclude = {json.loads(line)["id"] for f in args.exclude
                    for line in open(f, encoding="utf-8") if line.strip()}
         qs, dropped = wikidata.generate(pages, data, args.n, args.seed, exclude)
-        args.out.write_text("".join(json.dumps(q, ensure_ascii=False) + "\n" for q in qs),
-                            encoding="utf-8")
-        print(f"Wrote {len(qs)} questions to {args.out}; dropped candidates: {dropped}")
+        out.write_text("".join(json.dumps(q, ensure_ascii=False) + "\n" for q in qs),
+                       encoding="utf-8")
+        print(f"Wrote {len(qs)} questions to {out}; dropped candidates: {dropped}")
     elif args.cmd == "eval":
         from . import evaluate
         if args.web_filter:
