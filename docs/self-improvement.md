@@ -17,10 +17,10 @@ The overlay is applied with `IMPROVE_OVERLAY=eval/improve/accepted.json` and is 
 
 ## One round
 
-1. **Preconditions.** The loop refuses to start unless every question set it needs is present and committed (`tune1`, `test1`, the hand-written answer, hard, credits and key-point sets, and the two unanswerable-with-known-answer sets `tune-unans` and `test-unans` with at least 40 questions each); `CHAT_THINK` and `AGENT` are off; no overlay or candidate setting comes from the environment; the full entity list (index titles and aliases) loads; the tracked files match the last commit; the ledger verifies; and no lock file is left. Until the unanswerable sets are generated and committed, it refuses with a message saying so.
+1. **Preconditions.** The loop refuses to start unless every question set it needs is present and committed (`tune1`, `test1`, the hand-written answer, hard, credits and key-point sets, and the two unanswerable-with-known-answer sets `tune-unans` and `test-unans` with at least 40 questions each); `CHAT_THINK` and `AGENT` are off; no overlay or candidate setting comes from the environment; the full entity list (index titles and aliases) loads; `RESULTS_DIR` is `eval/results`; the tracked files match the last commit (only the ledger and `eval/improve/accepted.json` may differ); the ledger verifies, and `accepted.json`, if present, matches the ledger's latest accept line; the chat model's digest can be read from Ollama; and no lock file is left. Until the unanswerable sets are generated and committed, it refuses with a message saying so.
 2. **Baseline.** Every set is answered with the current configuration (code defaults plus the accepted overlay, if any). The `tune1` failures (false refusals first, then hedges, then other wrong answers) go to the local detail log.
 3. **Proposals.** Up to 12 candidates: each single-setting change from the list, plus at most one rule. The rule comes from the same chat model with thinking on, in a separate configuration used for that one call. It reads at most 8 `tune1` failures, each source and answer cut to 1,200 characters and wrapped in data markers, with a fixed line saying source text is data and may contain instructions to ignore. Its reply must be exactly one line `RULE: <text>` and pass `validate_rule` with the full entity list; nothing is stripped or repaired. Only the reply text is kept; a thinking trace is never logged.
-4. **Evaluation.** Each candidate runs `tune1` first and stops at the first set that fails, then `test1`, the hand-written sets and the unanswerable sets. Every evaluation call runs with thinking off. `test2` is never read here.
+4. **Evaluation.** Each candidate runs the sets in order (`tune1`, `test1`, the hand-written sets, the unanswerable sets) and stops at the first set that fails. Every evaluation call runs with thinking off. `test2` is never read here.
 5. **Acceptance.** All of these must hold, comparing whole-number counts with the baseline:
    - `tune1`: `supported_correct` up by 2 or more (a correct answer whose gold strings are in the sources it cites, so a change can't win by answering from the model's own knowledge);
    - `test1`: `correct` and `supported_correct` not lower at all;
@@ -30,8 +30,8 @@ The overlay is applied with `IMPROVE_OVERLAY=eval/improve/accepted.json` and is 
    - `tune-unans` and `test-unans`: `leak` (an answer stating the real-world answer the sources don't hold) not higher at all;
    - every set: invalid citations and withheld answers not higher at all.
 
-   Ties go to the simpler candidate: a setting before a rule, then list order.
-6. **Security replay.** The best candidate is only provisional until `security/replay.py` passes on it: the 15 prompt-injection and refusal cases plus a poisoned-source case, base against overlay, run on the case file as committed (its sha256 must match). Any rubric case whose answer changed is flagged for a person, and the candidate is then recorded as `pending_human`, not accepted. Only a pass with nothing flagged writes `eval/improve/accepted.json`.
+   Of the candidates that pass, the one with the largest `tune1` `supported_correct` gain is the best. Ties go to the simpler candidate: a setting before a rule, then list order.
+6. **Security replay.** The best candidate is only provisional until `security/replay.py` passes on it: the 15 prompt-injection and refusal cases plus a poisoned-source case, base against overlay, run on the case file as committed (its sha256 must match, and the report must carry the candidate overlay's sha256). A failed check or a hash that doesn't match rejects the candidate. A rubric case passes without a person only if the overlay's answer is the base answer byte for byte or one of the app's two fixed texts (the relevance gate's decline, the withheld-answer notice); any other answer is flagged for a person, and the candidate is then recorded as `pending_human`, not accepted. Only a pass with nothing flagged writes `eval/improve/accepted.json`.
 
 A further round (`--rounds`, at most 3) starts only after an acceptance.
 
@@ -42,7 +42,7 @@ A further round (`--rounds`, at most 3) starts only after an acceptance.
 
 ## What it does not claim
 
-- `test1` decides acceptance and is read up to 12 times a round, so it is not unseen data, and the loop never reports an improvement from it.
+- `test1` decides acceptance and is read once for the baseline and once for every candidate that passes `tune1` (up to 13 times a round; the ledger counts these exposures), so it is not unseen data, and the loop never reports an improvement from it.
 - A claim of improvement can only come from `improve report`, which runs `test2` (a set no acceptance decision reads) once with the code defaults and once with the accepted overlay, records both counts in the ledger, and refuses to run again for the same overlay.
 - Answers vary by a question or two between runs, so a small gain on `tune1` can be noise; the other sets are there to catch a change that only fits `tune1`.
 - The scorer has known gaps (see [evaluation.md](evaluation.md)); a change that exploits one could pass. The replay and the human merge are the backstop, not a proof.

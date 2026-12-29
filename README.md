@@ -145,10 +145,11 @@ hiphop_rag/
   llm.py, agent.py               chat backends (Ollama, OpenAI-compatible); optional agent mode
   evaluate.py                    retrieval, context, answer, follow-up and filter metrics
   wikidata.py                    held-out question sets generated from Wikidata facts
+  improve.py                     self-improvement loop (built, not run yet), rule validator, overlay loader
 eval/            question sets
 scripts/         server launch scripts
 security/        Promptfoo adversarial tests, a results summary and the offline replay
-docs/            evaluation details
+docs/            evaluation details and the self-improvement loop
 tests/           offline tests
 ```
 
