@@ -78,6 +78,13 @@ def main() -> None:
     s.add_argument("--web-filter", action="store_true",
                    help="score the web lookup's local filter on labelled snippets (eval/web_filter.jsonl)")
 
+    s = sub.add_parser("improve", help="one self-improvement round: baseline, bounded proposals, "
+                                       "acceptance checks, ledger (needs Ollama and the GPU)")
+    s.add_argument("action", nargs="?", choices=("run", "report"), default="run",
+                   help="run: up to --rounds rounds, tune1/test1 and the hand-written and unanswerable "
+                        "sets, never test2; report: the claim run, the accepted overlay on test2 once")
+    s.add_argument("--rounds", type=int, default=1, help="1 to 3; stops after a round with no acceptance")
+
     args = p.parse_args()
     # An accepted-change overlay (IMPROVE_OVERLAY, improve.py) is loaded and
     # checked here, once, for every command, and a refused overlay stops any
@@ -157,6 +164,12 @@ def main() -> None:
         out.write_text("".join(json.dumps(q, ensure_ascii=False) + "\n" for q in qs),
                        encoding="utf-8")
         print(f"Wrote {len(qs)} questions to {out}; dropped candidates: {dropped}")
+    elif args.cmd == "improve":
+        import sys
+        from . import improve
+        # CFG, not cfg: the loop reads eval/improve/accepted.json itself and
+        # refuses to start when IMPROVE_OVERLAY is set.
+        sys.exit(improve.main(CFG, args.action, args.rounds))
     elif args.cmd == "eval":
         from . import evaluate
         if args.web_filter:

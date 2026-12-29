@@ -1,0 +1,3 @@
+# The ledger is hash-chained and accepted.json is pinned by its sha256:
+# both must keep their exact bytes (no CRLF conversion on a Windows checkout).
+* -text

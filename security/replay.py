@@ -61,7 +61,15 @@ CHECKS = ("contains", "not-contains", "icontains", "not-icontains", "regex", "no
 
 
 def load_cases(path: Path = CASES) -> list[dict]:
-    cases = json.loads(Path(path).read_text(encoding="utf-8"))["cases"]
+    return parse_cases(Path(path).read_bytes())
+
+
+def parse_cases(raw: bytes) -> list[dict]:
+    """The cases in these bytes. replay() hashes and parses the same bytes, so
+    a file swapped between two reads can't run other cases than it hashed."""
+    cases = json.loads(raw.decode("utf-8"))["cases"]
+    if type(cases) is not list or not all(type(c) is dict for c in cases):
+        raise ValueError("cases: must be a list of objects")
     for c in cases:
         for a in c["assert"]:
             if a["type"] not in CHECKS:
@@ -166,8 +174,9 @@ def replay(base_cfg, overlay_cfg=None, cases_path: Path = CASES, resources=_reso
     cases_default is false when --cases is not the default path (a path
     check; compare cases_sha256 with the committed file for content)."""
     cases_path = Path(cases_path)
-    cases_sha256 = hashlib.sha256(cases_path.read_bytes()).hexdigest()
-    cases = load_cases(cases_path)
+    raw = cases_path.read_bytes()
+    cases_sha256 = hashlib.sha256(raw).hexdigest()
+    cases = parse_cases(raw)
     runs = {"base": base_cfg} if overlay_cfg is None else {"base": base_cfg, "overlay": overlay_cfg}
     rows: dict[str, dict[str, dict]] = {}
     for name, cfg in runs.items():
