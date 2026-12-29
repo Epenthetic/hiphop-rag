@@ -17,6 +17,7 @@ Both stop at rank 10, so MRR counts nothing below it.
 This measures retrieval only, not answer quality. Retrieval is where most RAG
 failures start, and it can be measured without judging free text.
 """
+import bisect
 import heapq
 import json
 import re
@@ -213,15 +214,19 @@ CLAUSE_END = re.compile(r"[;:—]|--|\s[–-]\s")
 
 # A comma ends the denial's clause only where a new clause starts after it:
 # a contrast word ("None of the albums won, but Stankonia did") or a gold
-# string, optionally after and/but/yet/so (a comma splice: "No Outkast album
-# won the award, Stankonia won it"). Other commas (lists, "..., when X won",
-# "..., including X") don't. After an exception word in the denial ("No one
-# besides DJ Premier, Pete Rock and Large Professor ...") a comma never ends
-# it: the names that follow are the exception, not a new claim.
+# string, optionally after and/but/yet/so and after punctuation such as
+# quotes or "*" (a comma splice: "No Outkast album won the award, Stankonia
+# won it"). A comma right before a gold string ends it even inside a list;
+# commas before other words (list items, "..., when X won", "..., including
+# X") don't. After an exception word in the denial ("No one besides DJ
+# Premier, Pete Rock and Large Professor ...") a comma never ends it: the
+# names that follow are the exception, not a new claim.
 COMMA = re.compile(r",\s*")
 COMMA_CONTRAST = re.compile(r"(?:but|yet|however|though|although|instead|rather(?!\s+than))\b", re.I)
 COMMA_CONJ = re.compile(r"(?:and|but|yet|so)\s+", re.I)
-NON_WORD = re.compile(r"[^\w\s]*")
+# The punctuation run after a comma, up to the next comma: that comma is a
+# candidate of its own, so the runs never overlap and the pass stays linear.
+NON_WORD = re.compile(r"[^\w\s,]*")
 EXCEPTION = re.compile(r"\b(?:except|excepting|excluding|besides|other\s+than|apart\s+from|aside\s+from"
                        r"|save\s+for|but|only)\b", re.I)
 
@@ -268,13 +273,13 @@ def denial_clause(opener: str, answers: list[str] = ()) -> str:
     if not m:
         return opener
     spans = None            # gold spans, found only once there is a break to check
-    starts: set[int] = set()
+    starts: list[int] = []  # their start positions, sorted
 
     def load_spans():
         nonlocal spans, starts
         if spans is None:
             spans = sorted(gold_spans(answers, opener)) if answers else []
-            starts = {s for s, _ in spans}
+            starts = [s for s, _ in spans]
 
     def clause_ends():
         for end in CLAUSE_END.finditer(opener, m.end()):
@@ -288,9 +293,12 @@ def denial_clause(opener: str, answers: list[str] = ()) -> str:
                 yield c.start(), c.start() + 1
                 continue
             conj = COMMA_CONJ.match(opener, after)
-            word = NON_WORD.match(opener, conj.end() if conj else after).end()
+            run = NON_WORD.match(opener, conj.end() if conj else after)
             load_spans()
-            if word in starts:
+            # a gold span may start inside the punctuation run (RAW_WORD
+            # keeps a leading quote: 'Stankonia') or right after it
+            i = bisect.bisect_left(starts, run.start())
+            if i < len(starts) and starts[i] <= run.end():
                 yield c.start(), c.start() + 1
 
     j, covered_to = 0, -1   # furthest end of the spans that start before the mark

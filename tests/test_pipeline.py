@@ -732,9 +732,17 @@ def test_check_answer_comma_splice_or_contrast_after_a_denial_is_a_contradiction
                  "Neither album won, though Speakerboxxx/The Love Below is listed as the winner [1]."):
         r = check_answer(text, OUTKAST_SRC, gold, "all")
         assert r["contradiction"] and not r["correct"], text
-    # Nobunaga's wording, with Stankonia as the gold
+    # the two wordings from the security review, with Stankonia as the gold,
+    # also with the gold in quotes (a straight or curly single quote is part
+    # of the word as written; double quotes and "*" are not)
     for text in ("No Outkast album won the award, Stankonia won it [1].",
-                 "None of the albums won, but Stankonia did [1]."):
+                 "None of the albums won, but Stankonia did [1].",
+                 "No Outkast album won the award, 'Stankonia' won it [1].",
+                 "No Outkast album won the award, ‘Stankonia’ won it [1].",
+                 "No Outkast album won the award, \"Stankonia\" won it [1].",
+                 "No Outkast album won the award, *'Stankonia'* won it [1].",
+                 "No Outkast album won the award, and 'Stankonia' won it [1].",
+                 "No Outkast album won the award,,'Stankonia' won it [1]."):
         r = check_answer(text, OUTKAST_SRC, ["Stankonia"], "all")
         assert r["contradiction"] and not r["correct"], text
     # must not change: commas that don't start a new clause, names after an
@@ -769,7 +777,8 @@ def test_check_answer_comma_search_is_linear():
     # conjunction or contrast word, after "other"/"rather", and many commas
     for filler in (", " + " " * 200_000, ", and" + " " * 200_000, ", rather" + " " * 200_000,
                    " other" + " " * 200_000, ", *" * 70_000, ",x" * 100_000, ", bu" * 50_000,
-                   ", Speakerboxxx" * 15_000):
+                   ", Speakerboxxx" * 15_000, "," * 200_000, ",*" * 100_000, ',"' * 100_000,
+                   ",'" * 100_000, ", '" * 70_000):
         text = "No Outkast album won Album of the Year" + filler + later
         start = time.perf_counter()
         r = check_answer(text, OUTKAST_SRC, gold, "all")
