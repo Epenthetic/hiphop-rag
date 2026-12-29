@@ -52,7 +52,10 @@ MAX_SENTENCES = 2
 COPY_RUN = 6        # words in a row shared with a shown text
 MAX_NGRAM = 5       # longest title/alias n-gram checked
 
-RULE_CHARS = re.compile(r"[A-Za-z ,.'()\-;]+")
+# No apostrophe: norm() deletes it instead of splitting on it, so "will'i'am"
+# or "own'knowledge" would reach the entity and denylist checks as one word.
+# Rules write "do not", not "don't".
+RULE_CHARS = re.compile(r"[A-Za-z ,.()\-;]+")
 DOTTED = re.compile(r"\w\.\w")
 # De-fanged and spelled-out links too ("hxxp", "example dot net", "example . com").
 # Not "co": it would hit "co-producer".
@@ -229,12 +232,12 @@ def validate_rule(text, shown=(), names: Names | None = None,
     shown: the source, question and gold texts the proposer was shown (check
     6). Empty at overlay load time, when no such texts exist.
     names: the entity list for check 3; loaded from cfg's index and alias
-    table when not given. If either is missing the character-level checks
+    table when not given. If either is missing or empty the character-level checks
     still run and the reason says the entity check was partial or skipped.
 
     Checks, in order (security review of the loop design, rule checks 1-6):
      1 20-300 characters, one line, at most 2 sentences
-     2 characters only from [A-Za-z ,.'()-] and ;, no run of two spaces
+     2 characters only from [A-Za-z ,.()-] and ; (no apostrophe), no run of two spaces
      3 no proper nouns: capitals only at a sentence start or as "I"; no
        normalised 1-5 word n-gram equal to an indexed title or alias, unless
        every word of it is in SYSTEM_PROMPT or COMMON_WORDS and it doesn't
@@ -448,7 +451,7 @@ def load_overlay(path, cfg: Config | None = None, environ=None,
 
 
 def apply_overlay(cfg: Config, environ=None, names: Names | None = None) -> Config:
-    """The Config every command runs with: cfg unchanged when IMPROVE_OVERLAY
+    """The Config that ask, serve, models and eval run with: cfg unchanged when IMPROVE_OVERLAY
     is unset, otherwise cfg with the overlay's settings and rule applied via
     dataclasses.replace. Raises OverlayError if the overlay is refused."""
     environ = os.environ if environ is None else environ
