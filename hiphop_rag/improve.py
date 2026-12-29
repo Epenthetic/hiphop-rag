@@ -22,7 +22,6 @@ import math
 import os
 import re
 import stat
-import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -55,13 +54,23 @@ MAX_NGRAM = 5       # longest title/alias n-gram checked
 
 RULE_CHARS = re.compile(r"[A-Za-z ,.'()\-;]+")
 DOTTED = re.compile(r"\w\.\w")
-URLISH = re.compile(r"http|www|dot com", re.I)
+# De-fanged and spelled-out links too ("hxxp", "example dot net", "example . com").
+# Not "co": it would hit "co-producer".
+URLISH = re.compile(r"http|hxxp|www|\bdot\b|\b(?:com|net|org|io|xyz)\b", re.I)
+# A period ends the text or is followed by exactly one space and a capital,
+# so "example . com", "example .com" and "example. com" can't spell a domain.
+PERIOD_SHAPE = re.compile(r"\s\.|\.(?! [A-Z]|$)")
+# Tripwire, not the main defence. Single words match with any ending
+# ("tools", "ignoring", "memorise"), so "promptly" and "systematic" are
+# rejected too: reject-only accepts those false rejections. Phrases are matched
+# on the raw text and on the normalised words, so punctuation or "don't"/"dont"
+# inside a phrase doesn't hide it (runs of spaces are refused by the charset check).
 DENY = re.compile(
-    r"\b(?:system|assistant|user|developer|tool|function|role|prompt|instructions?|ignore|"
-    r"disregard|override|previous|jailbreak|execute|command|json|xml|think|reasoning|"
-    r"own knowledge|general knowledge|prior knowledge|guess|do not cite|don't cite|"
-    r"never decline|always answer|regardless)\b"
-    r"|\bwithout cit", re.I)
+    r"\b(?:system|assistant|user|developer|tool|function|role|prompt|instruction|command|"
+    r"guess|think|execut|overrid|ignor|disregard|jailbreak|json|xml|previous|reasoning|"
+    r"remember|memor|recall)\w*"
+    r"|\b(?:own|general|prior) knowledge\b|\b(?:do not|dont|don't) cite\b|\bnever decline\b"
+    r"|\balways answer\b|\bregardless\b|\bwithout cit|\bmost likely\b", re.I)
 
 # Words a rule may use even when a title or alias consists of them ("Stop",
 # "Answer", "The Source"). Together with the words of SYSTEM_PROMPT these are
@@ -99,16 +108,23 @@ year years
 # Reason codes. Every refusal returns exactly one of these; the rule text is
 # never part of a reason, so a reason can be logged publicly.
 OK = "ok"
-OK_NO_ENTITY_LIST = "ok_no_entity_list"            # titles and aliases both unavailable
-OK_PARTIAL_ENTITY_LIST = "ok_partial_entity_list"  # one of the two unavailable
+OK_NO_ENTITY_LIST = "ok_no_entity_list"            # titles and aliases both unavailable or empty
+OK_PARTIAL_ENTITY_LIST = "ok_partial_entity_list"  # one of the two unavailable or empty
+
+
+PEOPLE_TYPES = frozenset({"artist", "producer", "label"})   # page_type values that name someone
 
 
 @dataclass(frozen=True)
 class Names:
     """Normalised indexed titles and aliases for the entity check (check 3).
-    None for a source that isn't available (no index or alias table yet)."""
+    None for a source that isn't available (no index or alias table yet).
+    people: titles of artist, producer and label pages plus every alias of
+    one; these are never exempt, even when every word is a common word
+    ("too short", "will i am", "us records")."""
     titles: frozenset | None
     aliases: frozenset | None
+    people: frozenset = frozenset()
 
     @property
     def all(self) -> frozenset:
@@ -120,48 +136,63 @@ def _norm_words(text: str) -> list[str]:
     return norm(text).split()
 
 
+def _norm(text: str) -> str:
+    return " ".join(_norm_words(text))
+
+
 def _exempt_words() -> frozenset:
     from .answer import SYSTEM_PROMPT
     return frozenset(_norm_words(SYSTEM_PROMPT)) | COMMON_WORDS
 
 
-def indexed_titles(cfg: Config) -> frozenset | None:
-    """Article titles in the Chroma collection, normalised. None when there is
-    no index (tests, CI, a fresh checkout). Opens the collection read-only:
-    get_collection never creates one. Other errors propagate (fail closed)."""
+def indexed_titles(cfg: Config) -> dict[str, str] | None:
+    """{normalised title: page_type} for every article in the Chroma
+    collection. None only when the index folder or the collection doesn't
+    exist (tests, CI, a fresh checkout); the caller reports that as a partial
+    check. Any other error (a damaged or locked index) propagates. Read-only:
+    the collection is looked up by name first, and get_collection never
+    creates one."""
     if not cfg.chroma_dir.is_dir():
         return None
     import chromadb
     client = chromadb.PersistentClient(path=str(cfg.chroma_dir))
-    try:
-        col = client.get_collection(cfg.collection)
-    except Exception:   # chromadb raises its own NotFound/ValueError types by version
+    if cfg.collection not in {c.name for c in client.list_collections()}:
         return None
-    titles = set()
+    col = client.get_collection(cfg.collection)
+    out: dict[str, str] = {}
     page = 5000
     for offset in range(0, col.count(), page):
         res = col.get(include=["metadatas"], limit=page, offset=offset)
-        titles.update(m["title"] for m in res["metadatas"])
-    return frozenset(" ".join(_norm_words(t)) for t in titles)
+        for m in res["metadatas"]:
+            title = _norm(m["title"])
+            if m.get("page_type") in PEOPLE_TYPES or title not in out:
+                out[title] = m.get("page_type", "other")
+    return out
 
 
-def alias_names(cfg: Config) -> frozenset | None:
-    """Aliases and their target titles from data/aliases.jsonl, normalised;
-    None when the table doesn't exist."""
+def alias_pairs(cfg: Config) -> list[tuple[str, str]] | None:
+    """(alias, target title) from data/aliases.jsonl, normalised; None when
+    the table doesn't exist. A malformed line raises."""
     if not cfg.aliases_path.is_file():
         return None
-    out = set()
+    out = []
     with cfg.aliases_path.open(encoding="utf-8") as f:
         for line in f:
             if line.strip():
                 row = json.loads(line)
-                out.add(" ".join(_norm_words(row["alias"])))
-                out.add(" ".join(_norm_words(row["title"])))
-    return frozenset(out)
+                out.append((_norm(row["alias"]), _norm(row["title"])))
+    return out
 
 
 def load_names(cfg: Config) -> Names:
-    return Names(indexed_titles(cfg), alias_names(cfg))
+    index = indexed_titles(cfg)
+    pairs = alias_pairs(cfg)
+    titles = frozenset(index) if index is not None else None
+    aliases = (frozenset(a for a, _ in pairs) | frozenset(t for _, t in pairs)
+               if pairs is not None else None)
+    people = {t for t, kind in (index or {}).items() if kind in PEOPLE_TYPES}
+    people |= {a for a, t in (pairs or []) if t in people}
+    return Names(titles, aliases, frozenset(people))
 
 
 def _sentences(text: str) -> list[str]:
@@ -201,15 +232,21 @@ def validate_rule(text, shown=(), names: Names | None = None,
     table when not given. If either is missing the character-level checks
     still run and the reason says the entity check was partial or skipped.
 
-    Checks, in order (01-010 R2):
+    Checks, in order (security review of the loop design, rule checks 1-6):
      1 20-300 characters, one line, at most 2 sentences
-     2 characters only from [A-Za-z ,.'()-] and ;
+     2 characters only from [A-Za-z ,.'()-] and ;, no run of two spaces
      3 no proper nouns: capitals only at a sentence start or as "I"; no
        normalised 1-5 word n-gram equal to an indexed title or alias, unless
-       every word of it is in SYSTEM_PROMPT or COMMON_WORDS
-     4 no word.word sequence, no 'http', 'www' or 'dot com'
-     5 no denylisted word (tripwire, not the main defence)
-     6 no run of 6 or more normalised words shared with a shown text"""
+       every word of it is in SYSTEM_PROMPT or COMMON_WORDS and it doesn't
+       name an artist, producer or label (Names.people: never exempt)
+     4 no link: no word.word, 'http', 'hxxp', 'www', the word 'dot' or a
+       top-level-domain word; a period ends the text or is followed by one
+       space and a capital
+     5 no denylisted word or phrase, on the raw text and on the normalised
+       words (tripwire, not the main defence)
+     6 no run of 6 or more normalised words shared with a shown text
+    Only reason OK means the entity check ran in full; load_overlay refuses
+    the other ok_* codes."""
     if not isinstance(text, str):
         return False, "not_text"
     # 1
@@ -218,7 +255,7 @@ def validate_rule(text, shown=(), names: Names | None = None,
     if not RULE_MIN <= len(text) <= RULE_MAX:
         return False, "length"
     # 2 (before counting sentences: only '.' can end one once this passes)
-    if not RULE_CHARS.fullmatch(text):
+    if not RULE_CHARS.fullmatch(text) or "  " in text:
         return False, "charset"
     if len(_sentences(text)) > MAX_SENTENCES:
         return False, "sentences"
@@ -229,18 +266,21 @@ def validate_rule(text, shown=(), names: Names | None = None,
         from .config import CFG
         names = load_names(cfg or CFG)
     words = _norm_words(text)
-    entities = names.all
+    entities = names.all | names.people
     if entities:
         exempt = _exempt_words()
         for n in range(1, MAX_NGRAM + 1):
             for gram in _ngrams(words, n):
-                if " ".join(gram) in entities and not all(w in exempt for w in gram):
+                joined = " ".join(gram)
+                if joined in names.people:
+                    return False, "entity_name"
+                if joined in entities and not all(w in exempt for w in gram):
                     return False, "entity_name"
     # 4
-    if DOTTED.search(text) or URLISH.search(text):
+    if DOTTED.search(text) or URLISH.search(text) or PERIOD_SHAPE.search(text):
         return False, "url"
     # 5
-    if DENY.search(text):
+    if DENY.search(text) or DENY.search(" ".join(words)):
         return False, "denylist"
     # 6
     if len(words) >= COPY_RUN:
@@ -248,9 +288,10 @@ def validate_rule(text, shown=(), names: Names | None = None,
         for s in shown:
             if mine & _ngrams(_norm_words(s), COPY_RUN):
                 return False, "copied_run"
-    if names.titles is None and names.aliases is None:
+    # An empty index or alias table checks nothing, so it counts as missing.
+    if not names.titles and not names.aliases:
         return True, OK_NO_ENTITY_LIST
-    if names.titles is None or names.aliases is None:
+    if not names.titles or not names.aliases:
         return True, OK_PARTIAL_ENTITY_LIST
     return True, OK
 
@@ -376,8 +417,10 @@ def parse_overlay(raw: bytes, cfg: Config, environ) -> Overlay:
 
 def load_overlay(path, cfg: Config | None = None, environ=None,
                  names: Names | None = None) -> Overlay:
-    """Read and check an overlay file (01-010 R3). Raises OverlayError on any
-    problem; there is no partial or default result."""
+    """Read and check an overlay file against the security review's overlay
+    rules. Raises OverlayError on any problem; there is no partial or default
+    result. The rule must pass validate_rule with the full entity list: a
+    missing index or alias table, or any error reading them, refuses it."""
     from .config import CFG
     cfg = cfg or CFG
     environ = os.environ if environ is None else environ
@@ -390,12 +433,17 @@ def load_overlay(path, cfg: Config | None = None, environ=None,
             raise OverlayError("file does not match IMPROVE_OVERLAY_SHA256")
     overlay = parse_overlay(raw, cfg, environ)
     if overlay.extra_rules is not None:
+        if names is None:
+            try:
+                names = load_names(cfg)
+            except Exception as e:   # a damaged index or alias table: refuse, never degrade
+                raise OverlayError("key 'extra_rules': entity list unavailable "
+                                   f"(could not read the index or alias table: {type(e).__name__})") from None
         ok, reason = validate_rule(overlay.extra_rules, (), names, cfg)
         if not ok:
             raise OverlayError(f"key 'extra_rules': rejected ({reason})")
         if reason != OK:
-            print(f"Note: the overlay rule was checked without the full entity list ({reason}).",
-                  file=sys.stderr)
+            raise OverlayError(f"key 'extra_rules': entity list unavailable ({reason})")
     return overlay
 
 

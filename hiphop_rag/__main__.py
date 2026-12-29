@@ -70,8 +70,11 @@ def main() -> None:
                    help="score the web lookup's local filter on labelled snippets (eval/web_filter.jsonl)")
 
     args = p.parse_args()
-    # An accepted-change overlay (IMPROVE_OVERLAY, improve.py) is applied here,
-    # once, for every command. A refused overlay stops the command.
+    # An accepted-change overlay (IMPROVE_OVERLAY, improve.py) is loaded and
+    # checked here, once, for every command, and a refused overlay stops any
+    # command. Its settings and rule apply only to the commands that use cfg
+    # below: ask, serve, models and eval. ingest, aliases, credits, chunk,
+    # index and questions build data and run on CFG.
     from .improve import OverlayError, apply_overlay
     try:
         base = apply_overlay(CFG)
