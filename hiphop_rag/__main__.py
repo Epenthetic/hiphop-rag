@@ -70,7 +70,14 @@ def main() -> None:
                    help="score the web lookup's local filter on labelled snippets (eval/web_filter.jsonl)")
 
     args = p.parse_args()
-    cfg = replace(CFG, retriever=args.retriever) if getattr(args, "retriever", None) else CFG
+    # An accepted-change overlay (IMPROVE_OVERLAY, improve.py) is applied here,
+    # once, for every command. A refused overlay stops the command.
+    from .improve import OverlayError, apply_overlay
+    try:
+        base = apply_overlay(CFG)
+    except OverlayError as e:
+        raise SystemExit(f"Error: overlay refused: {e}")
+    cfg = replace(base, retriever=args.retriever) if getattr(args, "retriever", None) else base
     if args.cmd == "ingest":
         from . import ingest
         ingest.run(CFG, args.limit, args.refresh)

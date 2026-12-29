@@ -100,6 +100,13 @@ class Config:
     web_max_snippets: int = int(_env("WEB_MAX_SNIPPETS", "5"))     # kept after filtering
     web_hourly_limit: int = int(_env("WEB_LOOKUP_HOURLY_LIMIT", "30"))  # all visitors together
 
+    # Set only by an accepted-change overlay (IMPROVE_OVERLAY, improve.py), never
+    # from their own environment variables: one extra answer rule, and the
+    # sha256 of the overlay file's bytes, so every saved run shows which
+    # overlay produced it.
+    extra_rules: str | None = None
+    overlay_sha256: str | None = None
+
     @property
     def pages_path(self) -> Path:
         return self.data_dir / "pages.jsonl"
@@ -151,6 +158,8 @@ class Config:
             "chat_ctx": self.chat_ctx,
             "chat_think": self.chat_think,
             "chat_seed": self.chat_seed,
+            "overlay_sha256": self.overlay_sha256,
+            "extra_rules": self.extra_rules,
         }
 
 

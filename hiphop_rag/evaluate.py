@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 from .answer import CITE, REFUSAL
-from .config import Config
+from .config import ROOT, Config
 from .retrieve import Retriever
 
 KS = (1, 3, 5, 10)
@@ -34,6 +34,16 @@ ARTICLE_POOL = 50
 def load_questions(path: Path) -> list[dict]:
     with path.open(encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip() and not line.startswith("//")]
+
+
+def repo_path(path: Path) -> str:
+    """The questions file as saved in a result: relative to the repo root with
+    forward slashes, so no drive or home path ends up in a result or a copy of
+    one. A file outside the repo is saved by its name only."""
+    try:
+        return Path(path).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return "(outside repo)/" + Path(path).name
 
 
 def first_hit_rank(hit_titles: list[str], expected: set[str]) -> int | None:
@@ -99,7 +109,7 @@ def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out_path = results_dir / f"{stamp}{'-' + label if label else ''}.json"
     out_path.write_text(json.dumps({"label": label, "config": cfg.snapshot(),
-                                    "questions_file": str(questions_path),
+                                    "questions_file": repo_path(questions_path),
                                     "metrics": metrics, "details": details},
                                    indent=2), encoding="utf-8")
     print(f"\nSaved {out_path}")
@@ -144,7 +154,7 @@ def run_context(cfg: Config, questions_path: Path, label: str = "") -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-context{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
@@ -484,7 +494,7 @@ def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, 
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-answers{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
@@ -569,7 +579,7 @@ def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-followups{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
@@ -620,7 +630,7 @@ def run_web_filter(cfg: Config, questions_path: Path, label: str = "") -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-webfilter{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics

@@ -15,6 +15,9 @@ Every change to retrieval or generation was measured on hand-written question se
 | `eval/followups.jsonl` | 14 | follow-ups that depend on the previous question |
 | `eval/web_filter.jsonl` | 12 (44 snippets) | the web lookup's local filter |
 | `eval/heldout.jsonl` | 80 | held out: generated from Wikidata facts, never used for tuning (see below) |
+| `eval/tune1.jsonl` | 51 | self-improvement tuning set (Wikidata, seed 3; see below) |
+| `eval/test1.jsonl` | 55 | self-improvement acceptance set (Wikidata, seed 4) |
+| `eval/test2.jsonl` | 85 | claim-only set (Wikidata, seed 5): never used in an accept decision |
 
 Retrieval questions list `expected` article titles: every article whose text contains the answer (audited 2026-12-07). Unknown titles trigger a warning, so a typo doesn't look like a miss. The sets deliberately include aliases (Puff Daddy / Diddy, Jay Dee / J Dilla, Mos Def / Yasiin Bey), titles that are ordinary phrases ("The Blueprint"), questions spanning two articles, and answers found only in Personnel sections.
 
@@ -58,6 +61,30 @@ Results on the frozen set (seed 1), qwen3.5:9b, default settings:
 | Misses that are model errors | 2: declined with the answer in a cited source ("his previous album, The Truest Shit I Ever Said"; "born and raised in various parts of Atlanta") |
 
 The held-out numbers match the hand-written ones (retrieval 0.95 / 0.98, answers 0.93–0.97), so the earlier tuning doesn't appear to be fitted to those questions. Both drafts showed the same main weakness: the 9B declines when the answer is in its sources but phrased differently from the question. Four of the six real errors across the drafts were refusals of this kind.
+
+### Sets for the self-improvement loop
+
+Three more sets were generated with the same command, each excluding the ids of the sets before it, and frozen before any model saw them:
+
+| Set | Command | Generated → kept | Role |
+|---|---|---|---|
+| `tune1.jsonl` | `--seed 3 --n 80 --exclude eval/heldout.jsonl` | 80 → 51 | the loop may read its failures |
+| `test1.jsonl` | `--seed 4 --n 80`, excluding heldout and tune1 | 80 → 55 | decides whether a change is accepted; never shown to the proposer |
+| `test2.jsonl` | `--seed 5 --n 120`, excluding heldout, tune1 and test1 | 120 → 85 | claim-only: opened once for the report, never used in an accept decision |
+
+Because test1 is consulted for every candidate, it stops being unseen data; a claim about improvement can only come from test2 (or a later held-out set). `heldout.jsonl` is now a reporting set only.
+
+Each set was cleaned for generator errors by five rules written before cleaning and applied the same way to all three, using only the article text and corpus metadata, never model output. A failing question was dropped whole; no gold answer was edited.
+
+- **Gold contradicts the article**: the gold omits or contradicts the article's answer, or the question's premise is wrong.
+- **Multi-valued, partial gold**: the article gives two or more values for the asked relation and the gold covers only some (several labels, producers, founders, members or groups; owners over different periods).
+- **"Right before/after" is not the adjacent album**: the gold is an EP, single, compilation or a member's solo album, or the corpus has another release by the performer between the two.
+- **Unsafe gold string**: every gold alias is an ordinary word by the router's rule, so a string match would credit unrelated answers.
+- **Ambiguous subject**: a title asked without a performer that another corpus page shares.
+
+The multi-valued rule removed most drops (17, 16 and 25), so the sets lean toward single-valued facts (birthplace, birth year, birth name, release and founding years); label, producer, member and album-order questions are under-represented. The lines have the same format as `heldout.jsonl`: Wikidata values only, no article text.
+
+The loop's output is applied through an overlay file named by `IMPROVE_OVERLAY` (`hiphop_rag/improve.py`): settings from fixed candidate lists and at most one extra answer rule. The loader refuses any file that isn't exactly that schema, and the rule must pass `validate_rule` (plain ASCII words, no names, digits, links or markup, no copied text). With no overlay set, nothing changes; with one, every saved run records the overlay's sha256 and rule in its settings.
 
 ## Retrieval
 
