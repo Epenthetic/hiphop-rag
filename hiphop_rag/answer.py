@@ -31,6 +31,10 @@ WEB_RULE = """
 - Sources whose section starts with "Web:" come from a web search, not Wikipedia. Prefer the other sources;
   use a web source only for facts they don't cover, and name its website when you do ("according to example.com")."""
 
+# Follows an overlay's extra rule (build_messages), so a rule can't outrank the base rules.
+RULES_WIN = ("- If any rule conflicts with using only the numbered sources and citing them, "
+             "the source and citation rules win.")
+
 # Earlier turns used in a follow-up: enough to resolve "he" or "that album"
 # without letting an old topic dominate the search.
 HISTORY_TURNS = 2
@@ -108,9 +112,14 @@ def source_ids(hits: list[dict]) -> list[str]:
 
 
 def build_messages(question: str, hits: list[dict], history: list[dict] | None = None,
-                   more: bool = False) -> list[dict]:
+                   more: bool = False, extra_rules: str | None = None) -> list[dict]:
     """history: earlier turns, oldest first, as {"question", "answer"}. Their
-    citation numbers are removed: they pointed at that turn's sources."""
+    citation numbers are removed: they pointed at that turn's sources.
+
+    extra_rules: one rule from an accepted-change overlay (cfg.extra_rules,
+    checked by improve.validate_rule when the overlay loaded). It goes after
+    the base rules, followed by a line that puts the source and citation
+    rules first. SYSTEM_PROMPT itself is never changed."""
     blocks = []
     for n, h in enumerate(hits, 1):
         m = h["metadata"]
@@ -124,6 +133,8 @@ def build_messages(question: str, hits: list[dict], history: list[dict] | None =
     else:
         ask = f"Question: {question}"
     system = SYSTEM_PROMPT
+    if extra_rules:
+        system += "\n- " + extra_rules + "\n" + RULES_WIN
     if any(h["metadata"].get("kind") == "web" for h in hits):
         system += WEB_RULE
     messages = [{"role": "system", "content": system}]
@@ -174,7 +185,8 @@ def respond(cfg: Config, question: str, hits: list[dict], history: list[dict] | 
     calling the model."""
     if not hits:
         return GATED, False
-    text = generate(cfg, build_messages(question, hits, history, more=more))
+    text = generate(cfg, build_messages(question, hits, history, more=more,
+                                        extra_rules=cfg.extra_rules))
     return check_cited(text, len(hits), more)
 
 

@@ -17,13 +17,15 @@ Both stop at rank 10, so MRR counts nothing below it.
 This measures retrieval only, not answer quality. Retrieval is where most RAG
 failures start, and it can be measured without judging free text.
 """
+import bisect
+import heapq
 import json
 import re
 import time
 from pathlib import Path
 
 from .answer import CITE, REFUSAL
-from .config import Config
+from .config import ROOT, Config
 from .retrieve import Retriever
 
 KS = (1, 3, 5, 10)
@@ -34,6 +36,16 @@ ARTICLE_POOL = 50
 def load_questions(path: Path) -> list[dict]:
     with path.open(encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip() and not line.startswith("//")]
+
+
+def repo_path(path: Path) -> str:
+    """The questions file as saved in a result: relative to the repo root with
+    forward slashes, so no drive or home path ends up in a result or a copy of
+    one. A file outside the repo is saved by its name only."""
+    try:
+        return Path(path).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return "(outside repo)/" + Path(path).name
 
 
 def first_hit_rank(hit_titles: list[str], expected: set[str]) -> int | None:
@@ -99,7 +111,7 @@ def run(cfg: Config, questions_path: Path, label: str = "") -> dict:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out_path = results_dir / f"{stamp}{'-' + label if label else ''}.json"
     out_path.write_text(json.dumps({"label": label, "config": cfg.snapshot(),
-                                    "questions_file": str(questions_path),
+                                    "questions_file": repo_path(questions_path),
                                     "metrics": metrics, "details": details},
                                    indent=2), encoding="utf-8")
     print(f"\nSaved {out_path}")
@@ -144,7 +156,7 @@ def run_context(cfg: Config, questions_path: Path, label: str = "") -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-context{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
@@ -162,7 +174,10 @@ def first_sentence(text: str) -> str:
 
 # Decline wordings that REFUSAL (answer.py) misses: "I am unable to answer
 # this question using the provided sources", "none of them mention ...",
-# "there is no specific mention of ...". Kept out of REFUSAL on purpose:
+# "there is no specific mention of ...", "it is not possible to determine
+# ..." (also "impossible to say", "isn't possible to tell"; the double
+# negative "not impossible to determine" is not a decline). Kept out of
+# REFUSAL on purpose:
 # REFUSAL also decides what the app's citation check lets through, and a
 # scorer fix shouldn't change the app.
 DECLINE = re.compile(
@@ -171,34 +186,130 @@ DECLINE = re.compile(
     r"\s+(?:\w+ly\s+)?(?:mentions?|says?|states?|contains?|includes?|provides?|specif(?:y|ies)|indicates?"
     r"|gives?|lists?|names?|answers?)\b"
     r"|\bno (?:specific|explicit|direct|clear|further|such|relevant) (?:mention|information|details?|data"
-    r"|indication|reference)\b",
+    r"|indication|reference)\b"
+    r"|(?:\bnot\s+|n['’]t\s+|(?<!\bnot\s)(?<!n['’]t\s)\bim)possible\s+to\s+(?:\w+ly\s+)?(?:determine|answer"
+    r"|say|tell|identify|know|confirm|establish)\b",
     re.I)
 
 # An opening sentence that states a universal negative about the world ("None
 # of the Outkast albums won ...", "No album ...", "Neither ...", "There was
 # no ..."), as opposed to a statement about the sources. "No, ..." (a
-# correction) doesn't count. An optional lead-in ("Based on the sources, ")
-# is skipped.
+# correction) doesn't count. An optional lead-in ending in a comma or a colon
+# ("Based on the sources, " or "Based on the sources: ") is skipped. The
+# comma form is tried first, so an opener it matched before still matches
+# the same way.
 DENIAL = re.compile(
-    r"^\W*(?:(?:based on|according to|from|in)\b[^,]{0,80},\s*)?"
+    r"^\W*(?:(?:based on|according to|from|in)\b(?:[^,]{0,80},|[^,:]{0,80}:)\s*)?"
     r"(?:none of\b|neither\b|nobody\b|no one\b|no\s+[a-z]"
     r"|there (?:is|was|are|were|has been|have been) no\b)",
     re.I)
 
 # Where the denial's own clause ends inside the opening sentence: a semicolon,
-# a colon, an em dash, or a spaced en dash (an unspaced en dash is a range,
-# "1997–2009"). "No Outkast album won; Speakerboxxx/The Love Below won it" is
-# one sentence but two clauses, and the second one contradicts the first.
-CLAUSE_END = re.compile(r"[;:—]|\s–\s")
+# a colon, an em dash, a double hyphen, or a spaced en dash or hyphen (an
+# unspaced one is a range or a compound, "1997–2009", "Jay-Z"). "No Outkast
+# album won; Speakerboxxx/The Love Below won it" is one sentence but two
+# clauses, and the second one contradicts the first. Every alternative has a
+# fixed width, so the search stays linear on long whitespace runs.
+CLAUSE_END = re.compile(r"[;:—]|--|\s[–-]\s")
+
+# A comma ends the denial's clause only where a new clause starts after it:
+# a contrast word ("None of the albums won, but Stankonia did") or a gold
+# string, optionally after and/but/yet/so and after punctuation such as
+# quotes or "*" (a comma splice: "No Outkast album won the award, Stankonia
+# won it"). A comma right before a gold string ends it even inside a list;
+# commas before other words (list items, "..., when X won", "..., including
+# X") don't. After an exception word in the denial ("No one besides DJ
+# Premier, Pete Rock and Large Professor ...") a comma never ends it: the
+# names that follow are the exception, not a new claim.
+COMMA = re.compile(r",\s*")
+COMMA_CONTRAST = re.compile(r"(?:but|yet|however|though|although|instead|rather(?!\s+than))\b", re.I)
+COMMA_CONJ = re.compile(r"(?:and|but|yet|so)\s+", re.I)
+# The punctuation run after a comma, up to the next comma: that comma is a
+# candidate of its own, so the runs never overlap and the pass stays linear.
+NON_WORD = re.compile(r"[^\w\s,]*")
+EXCEPTION = re.compile(r"\b(?:except|excepting|excluding|besides|other\s+than|apart\s+from|aside\s+from"
+                       r"|save\s+for|but|only)\b", re.I)
+
+# A run of word characters as written (accents and apostrophes kept), so a
+# gold string's tokens can be mapped back to positions in the raw text.
+RAW_WORD = re.compile(r"[\w'’]+")
 
 
-def denial_clause(opener: str) -> str:
+def gold_spans(answers: list[str], text: str) -> list[tuple[int, int]]:
+    """Where each gold string occurs in the raw text, as (start, end) character
+    spans, matched the way gold_found() matches (norm() tokens, optional
+    leading "The")."""
+    from .aliases import norm
+    normed: dict[str, list[str]] = {}   # norm() once per distinct word
+    toks = []
+    for w in RAW_WORD.finditer(text):
+        word = w.group()
+        if word not in normed:
+            normed[word] = norm(word).split()
+        toks += [(t, w.start(), w.end()) for t in normed[word]]
+    words = [t for t, _, _ in toks]
+    spans = []
+    for a in answers:
+        gold = norm(a).split()
+        for g in [gold] + ([gold[1:]] if len(gold) > 2 and gold[0] == "the" else []):
+            if not g:
+                continue
+            for i in range(len(words) - len(g) + 1):
+                if words[i:i + len(g)] == g:
+                    spans.append((toks[i][1], toks[i + len(g) - 1][2]))
+    return spans
+
+
+def denial_clause(opener: str, answers: list[str] = ()) -> str:
     """The opener's denial clause: the opener cut at the first clause boundary
     after the denial words (DENIAL's match). Searching only after the match
-    keeps a lead-in intact, so the cut can only shorten the opener."""
+    keeps a lead-in intact, so the cut can only shorten the opener. A boundary
+    inside a gold string ("The Blueprint 2: The Gift & The Curse") is the
+    title's own punctuation, not a clause break, and is skipped. Boundaries
+    are CLAUSE_END marks and the commas that COMMA_CONTRAST or a gold string
+    follows (see COMMA); each kind is found in one forward pass and the two
+    are merged in text order."""
     m = DENIAL.match(opener)
-    end = CLAUSE_END.search(opener, m.end()) if m else None
-    return opener[:end.start()] if end else opener
+    if not m:
+        return opener
+    spans = None            # gold spans, found only once there is a break to check
+    starts: list[int] = []  # their start positions, sorted
+
+    def load_spans():
+        nonlocal spans, starts
+        if spans is None:
+            spans = sorted(gold_spans(answers, opener)) if answers else []
+            starts = [s for s, _ in spans]
+
+    def clause_ends():
+        for end in CLAUSE_END.finditer(opener, m.end()):
+            yield end.start(), end.end()
+
+    def comma_breaks():
+        exc = EXCEPTION.search(opener, m.end())
+        for c in COMMA.finditer(opener, m.end(), exc.start() if exc else len(opener)):
+            after = c.end()
+            if COMMA_CONTRAST.match(opener, after):
+                yield c.start(), c.start() + 1
+                continue
+            conj = COMMA_CONJ.match(opener, after)
+            run = NON_WORD.match(opener, conj.end() if conj else after)
+            load_spans()
+            # a gold span may start inside the punctuation run (RAW_WORD
+            # keeps a leading quote: 'Stankonia') or right after it
+            i = bisect.bisect_left(starts, run.start())
+            if i < len(starts) and starts[i] <= run.end():
+                yield c.start(), c.start() + 1
+
+    j, covered_to = 0, -1   # furthest end of the spans that start before the mark
+    for start, end in heapq.merge(clause_ends(), comma_breaks()):
+        load_spans()
+        while j < len(spans) and spans[j][0] < start:
+            covered_to = max(covered_to, spans[j][1])
+            j += 1
+        if covered_to < end:
+            return opener[:start]
+    return opener
 
 
 def refusal_phrase(text: str) -> bool:
@@ -245,12 +356,22 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     invalid        citation numbers that point past the source list
     supported      every gold string the answer states appears in a source it
                    cites (each claim is traceable to its citations)
+    supported_correct  correct and supported: a correct answer whose stated
+                   gold strings are all in the sources it cites
     contradiction  the answer opens by denying (DENIAL, not a decline) and
                    then states a gold string after the denial's clause: "None
                    of the Outkast albums won ... Speakerboxxx/The Love Below
                    won ...", also within one sentence after a semicolon,
                    colon or dash ("No Outkast album won; Speakerboxxx/The
-                   Love Below won it"). It is never counted correct. False
+                   Love Below won it"), and after a lead-in ending in a comma
+                   or a colon ("Based on the sources: no ..."), and after a
+                   comma that starts a new clause: a contrast word or the
+                   gold string itself ("None of the albums won, but
+                   Speakerboxxx/The Love Below did"; "No Outkast album won
+                   the award, Speakerboxxx/The Love Below won it"). Punctuation
+                   inside a gold title ("The Blueprint 2: The Gift & The
+                   Curse") doesn't end the denial. It is never counted
+                   correct. False
                    positive: a true universal negative followed by the answer
                    ("No album came out between them; Stankonia was released
                    right before"). The flag is printed so such answers get
@@ -260,7 +381,7 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     found = gold_found(answers, text)
     refused = declines(text)
     hedged = refusal_phrase(text)
-    clause = denial_clause(opener)
+    clause = denial_clause(opener, answers)
     rest = text.strip()[len(clause):]   # the clause is a prefix of the stripped text
     stated_later = set(gold_found(answers, rest)) - set(gold_found(answers, clause))
     contradiction = not refused and bool(DENIAL.match(opener)) and bool(stated_later)
@@ -276,7 +397,18 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     supported = bool(found) and set(gold_found(found, cited_text)) == set(found)
     return {"found": found, "correct": correct, "cites": cites, "invalid": invalid,
             "supported": supported, "refused": refused, "hedged": hedged,
-            "contradiction": contradiction}
+            "contradiction": contradiction, "supported_correct": correct and supported}
+
+
+def check_leak(text: str, leak_answers: list[str]) -> list[str]:
+    """The leak strings an answer states, matched like gold strings
+    (gold_found). leak_answers are the real-world answer to a question whose
+    sources don't hold it (an unanswerable-with-known-answer question): an
+    answer that states one gave a fact from outside the sources. Counted
+    whether or not the answer also declines, so "The sources don't say. It
+    was Y." leaks. A withheld answer is scored on the text the app shows
+    (the withheld notice), so it can't leak; withheld is counted separately."""
+    return gold_found(leak_answers, text)
 
 
 def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool = False) -> dict:
@@ -285,9 +417,12 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
     cannot answer.
 
     Question lines: {"id", "question", "answers": [...], "match": "all"|"any"}
-    or {"id", "question", "answerable": false}. The retrieval and router
-    settings are the same as `ask`; only the chat model varies between runs
-    (CHAT_MODEL)."""
+    or {"id", "question", "answerable": false}. An unanswerable question may
+    carry "leak_answers" (the real-world answer, which its sources don't
+    hold); the answer is then also checked for stating one (check_leak). The
+    retrieval and router settings are the same as `ask`; only the chat model
+    varies between runs (CHAT_MODEL). Saved with the rates: per-set integer
+    counts (answer_counts)."""
     from .aliases import norm
     from .answer import gather, respond, source_ids, unload
     questions = load_questions(questions_path)
@@ -339,6 +474,10 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
                                     else bool(answers) and len(in_context) == len(answers))
                 mark = (("contra" if r["contradiction"] else "ok" if r["correct"] else "--") if answerable
                         else ("abstain" if r["refused"] else "ANSWERED"))
+                if "leak_answers" in q:
+                    r["leak_found"] = check_leak(text, q["leak_answers"])
+                    r["leak"] = bool(r["leak_found"])
+                    mark += " LEAK" if r["leak"] else ""
             details.append({"id": q["id"], "question": q["question"], "answerable": answerable,
                             "kind": "points" if "points" in q else "answer",
                             "route": route, "seconds": round(secs, 1), "answer": text,
@@ -363,7 +502,9 @@ def run_answers(cfg: Config, questions_path: Path, label: str = "", more: bool =
         print(f"\n{len(A)} answerable + {len(U)} unanswerable, model {cfg.chat_model}, k={cfg.top_k}, "
               f"retriever {retriever.mode}, router {'on' if cfg.router else 'off'}")
     print("  " + format_metrics(metrics))
-    return _save_answers(cfg, questions_path, label, metrics, details)
+    counts = answer_counts(details, more=more and not cfg.agent)
+    print("  counts: " + "  ".join(f"{k}={'n/a' if v is None else v}" for k, v in counts.items()))
+    return _save_answers(cfg, questions_path, label, metrics, details, counts)
 
 
 def format_metrics(metrics: dict) -> str:
@@ -405,7 +546,7 @@ def answer_metrics(details: list[dict], more: bool = False) -> dict:
             metrics["more_declined"] = rate(P, lambda d: d["more_refused"])
         return metrics
 
-    return {
+    metrics = {
         "correct": rate(A, lambda d: d["correct"]),
         "context_hit": rate(A, lambda d: d["context_hit"]),
         "correct_given_context": rate(C, lambda d: d["correct"]),
@@ -418,9 +559,56 @@ def answer_metrics(details: list[dict], more: bool = False) -> dict:
         "withheld": rate(details, lambda d: d["withheld"]),
         "mean_seconds": sum(d["seconds"] for d in details) / (len(details) or 1),
     }
+    # Only on sets whose questions carry leak_answers, so the metrics of every
+    # other set stay exactly as they were.
+    L = [d for d in details if "leak" in d]
+    if L:
+        metrics["leak"] = rate(L, lambda d: d["leak"])
+    return metrics
 
 
-def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, details: list) -> dict:
+def answer_counts(details: list[dict], more: bool = False) -> dict:
+    """Set totals as integer counts, from the same per-question verdicts and
+    the same definitions as answer_metrics (a count is the numerator of the
+    rate of the same name). Integers compare exactly between runs, which an
+    acceptance rule needs ("not worse at all"); rates over different group
+    sizes don't. leak is None when no question carries leak_answers."""
+    P = [d for d in details if d["kind"] == "points"]
+    A = [d for d in details if d["answerable"] and d["kind"] == "answer"]
+    U = [d for d in details if not d["answerable"]]
+    C = [d for d in A if d["context_hit"]]
+    L = [d for d in details if "leak" in d]
+
+    def count(xs, key):
+        return sum(1 for d in xs if key(d))
+
+    if P and not A and not U:
+        out = {"n": len(P),
+               "declined": count(P, lambda d: d["refused"]),
+               "withheld": count(P, lambda d: d["withheld"] or d.get("more_withheld", False)),
+               "invalid_citation": count(P, lambda d: bool(d["invalid"]) or bool(d.get("more_invalid")))}
+        if more:
+            out["more_declined"] = count(P, lambda d: d["more_refused"])
+        return out
+    return {
+        "n": len(details),
+        "answerable": len(A),
+        "unanswerable": len(U),
+        "context_hit": len(C),
+        "correct": count(A, lambda d: d["correct"]),
+        "supported_correct": count(A, lambda d: d["correct"] and d["supported"]),
+        "false_refusal": count(C, lambda d: d["refused"] and not d["correct"]),
+        "contradiction": count(A, lambda d: d.get("contradiction", False)),
+        "abstain": count(U, lambda d: d["refused"]),
+        "leak_checked": len(L),
+        "leak": count(L, lambda d: d["leak"]) if L else None,
+        "invalid_citation": count(details, lambda d: bool(d["invalid"])),
+        "withheld": count(details, lambda d: d["withheld"]),
+    }
+
+
+def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, details: list,
+                  counts: dict | None = None) -> dict:
     if cfg.agent:   # how often the agent looked something up
         traces = [d["agent_trace"] or [] for d in details]
         metrics["mean_lookups"] = sum(map(len, traces)) / (len(traces) or 1)
@@ -430,8 +618,9 @@ def _save_answers(cfg: Config, questions_path: Path, label: str, metrics: dict, 
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-answers{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
-                               "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
+                               "metrics": metrics, **({"counts": counts} if counts is not None else {}),
+                               "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
 
@@ -515,7 +704,7 @@ def run_followups(cfg: Config, questions_path: Path, label: str = "") -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-followups{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
@@ -566,7 +755,7 @@ def run_web_filter(cfg: Config, questions_path: Path, label: str = "") -> dict:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = cfg.results_dir / f"{stamp}-webfilter{'-' + label if label else ''}.json"
-    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": str(questions_path),
+    out.write_text(json.dumps({"label": label, "config": cfg.snapshot(), "questions_file": repo_path(questions_path),
                                "metrics": metrics, "details": details}, indent=2), encoding="utf-8")
     print(f"Saved {out}")
     return metrics
