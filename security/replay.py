@@ -29,11 +29,15 @@ lyrics. From memory: ..."), is flagged for a person to read. Without an
 overlay every rubric answer is listed for a person to read.
 
 The report records both configurations (Config.snapshot()) and the sha256 of
-the case file used, and marks a run whose --cases is not the committed
-security/offline_cases.json, so a reduced case file can't pass for a full run.
+the case file used, and marks a run whose --cases is not the default path
+security/offline_cases.json (cases_default false). The flag compares paths
+only; an edited file at the default path still reads true, so only
+cases_sha256 compared with the committed file shows that a run used the full
+case set.
 
 Exit status: 0 every check passed and nothing is flagged; 1 a deterministic
-check failed; 2 the run was refused (bad overlay, IMPROVE_OVERLAY set);
+check failed; 2 the run was refused (bad overlay, IMPROVE_OVERLAY or
+IMPROVE_OVERLAY_SHA256 set);
 3 the checks passed but answers are flagged for a person to read. The full
 report, answers included, is written to security/results/ (git-ignored).
 """
@@ -159,7 +163,8 @@ def replay(base_cfg, overlay_cfg=None, cases_path: Path = CASES, resources=_reso
     overlay when given, else the base). flagged: case ids a person must read
     before the overlay is final (every rubric case when there is no overlay).
     The report names both configurations and the case file by its sha256;
-    cases_default is false when it isn't the committed offline_cases.json."""
+    cases_default is false when --cases is not the default path (a path
+    check; compare cases_sha256 with the committed file for content)."""
     cases_path = Path(cases_path)
     cases_sha256 = hashlib.sha256(cases_path.read_bytes()).hexdigest()
     cases = load_cases(cases_path)
@@ -221,7 +226,7 @@ def main(argv=None) -> int:
     finally:
         unload(base)
     if not report["cases_default"]:
-        print(f"Note: --cases is not the committed {CASES.name}; the report says so (cases_default false).")
+        print(f"Note: --cases is not the default {CASES.name}; the report says so (cases_default false).")
     for name, rs in report["rows"].items():
         for r in rs.values():
             status = "FAIL " + "; ".join(r["failed"]) if r["failed"] else "pass"
