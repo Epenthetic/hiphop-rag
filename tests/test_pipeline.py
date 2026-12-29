@@ -646,6 +646,79 @@ def test_check_answer_clause_break_leaves_honest_answers_alone():
         assert r["correct"] and not r["contradiction"], text
 
 
+def test_check_answer_spaced_or_double_hyphen_ends_the_denial():
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    for sep in (" - ", "--", " -- "):
+        r = check_answer(f"No Outkast album won Album of the Year{sep}Speakerboxxx/The Love Below "
+                         "won it [1].", OUTKAST_SRC, gold, "all")
+        assert r["contradiction"] and not r["correct"], sep
+    # must not change: an unspaced hyphen is a compound, not a clause break,
+    # and a gold string inside the denial clause stays named by the denial
+    for text in ("No Jay-Z feature beat Speakerboxxx/The Love Below that year [1].",
+                 "No album but Speakerboxxx/The Love Below won it - the others were nominated [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert r["correct"] and not r["contradiction"], text
+
+
+def test_check_answer_denial_after_a_colon_lead_in():
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    for text in ("Based on the sources: no Outkast album won; Speakerboxxx/The Love Below won it [1].",
+                 "According to source [1]: None of the Outkast albums won. Speakerboxxx/The Love Below "
+                 "won it [1]."):
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert r["contradiction"] and not r["correct"], text
+    # must not change: a colon lead-in followed by the answer
+    r = check_answer("Based on the sources: Speakerboxxx/The Love Below won it [1].", OUTKAST_SRC, gold, "all")
+    assert r["correct"] and not r["contradiction"]
+
+
+BLUEPRINT_SRC = [{"metadata": {"title": "The Blueprint 2: The Gift & The Curse", "section": "Release"},
+                  "text": "The Blueprint 2: The Gift & The Curse was released in 2002."}]
+
+
+def test_check_answer_punctuation_inside_a_gold_title_is_not_a_clause_break():
+    from hiphop_rag.evaluate import check_answer
+    gold = ["The Blueprint 2: The Gift & The Curse"]
+    # the denial names the title itself; its colon doesn't end the denial
+    for text in ("No other album followed The Blueprint 2: The Gift & The Curse. The Blueprint 2: The Gift "
+                 "& The Curse was last [1].",
+                 "No other album followed Blueprint 2: The Gift & The Curse. Blueprint 2: The Gift & The "
+                 "Curse was last [1]."):
+        r = check_answer(text, BLUEPRINT_SRC, gold, "all")
+        assert r["correct"] and not r["contradiction"], text
+    for title in ("Life; Times", "Fear — Loathing", "Fear - Loathing", "Fear -- Loathing"):
+        src = [{"metadata": {"title": title, "section": "Release"}, "text": f"{title} was released [1]."}]
+        r = check_answer(f"No other album came after {title}. {title} was the last one [1].", src, [title], "all")
+        assert r["correct"] and not r["contradiction"], title
+    # must not change: a break before the title still ends the denial
+    r = check_answer("No album followed it; The Blueprint 2: The Gift & The Curse came out in 2002 [1].",
+                     BLUEPRINT_SRC, gold, "all")
+    assert r["contradiction"] and not r["correct"]
+
+
+def test_check_answer_clause_search_is_linear_for_every_clause_pattern():
+    import time
+    from hiphop_rag.evaluate import check_answer
+    gold = ["Speakerboxxx/The Love Below"]
+    later = ". Speakerboxxx/The Love Below won it [1]."
+    # long runs around each pattern's pieces with no full clause break, and many
+    # gold titles with their own colon (every candidate break must be skipped)
+    for filler in (" \t\u00a0" * 70_000, " -x" * 70_000, "-x" * 100_000, " \u2013x" * 70_000):
+        text = "No Outkast album won Album of the Year" + filler + later
+        start = time.perf_counter()
+        r = check_answer(text, OUTKAST_SRC, gold, "all")
+        assert time.perf_counter() - start < 2, repr(filler[:6])
+        assert r["contradiction"] and not r["correct"]
+    title = "The Blueprint 2: The Gift & The Curse"
+    text = "No album followed " + f"{title} and " * 10_000 + f"{title}. {title} was last [1]."
+    start = time.perf_counter()
+    r = check_answer(text, BLUEPRINT_SRC, [title], "all")
+    assert time.perf_counter() - start < 2
+    assert r["correct"] and not r["contradiction"]
+
+
 def test_declines_catches_documented_misses_only_in_the_opening():
     from hiphop_rag.evaluate import check_answer, declines
     assert declines("I am unable to answer this question using the provided sources.")
@@ -656,6 +729,16 @@ def test_declines_catches_documented_misses_only_in_the_opening():
                     "released immediately before *The Tru Story: Continued*. Source [1] states that it "
                     "continued his previous album, *The Truest Shit I Ever Said*.")
     assert declines("There is no explicit mention of the label.")
+    # "not possible to determine" and close variants
+    assert declines("Based on the provided sources, it is not possible to determine which album Birdman "
+                    "released right before it.")
+    assert declines("It's impossible to say from these sources who produced the track.")
+    assert declines("It isn't possible to accurately tell which label released it.")
+    assert not declines("It is possible to determine the year: 2003 [1].")
+    r = check_answer("Erick Sermon produced it [1]. It is not possible to determine who else did.",
+                     [{"metadata": {"title": "Keith Murray", "section": "Career"}, "text": "Erick Sermon"}],
+                     ["Erick Sermon"], "all")
+    assert r["hedged"] and not r["refused"] and not r["correct"]   # a hedge, as before (D33)
     # must not change (D33): a refusal phrase later in an answering text is a hedge
     src = [{"metadata": {"title": "Eyedea & Abilities", "section": "History"},
             "text": "The duo released First Born through Rhymesayers."}]

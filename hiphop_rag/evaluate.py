@@ -162,7 +162,9 @@ def first_sentence(text: str) -> str:
 
 # Decline wordings that REFUSAL (answer.py) misses: "I am unable to answer
 # this question using the provided sources", "none of them mention ...",
-# "there is no specific mention of ...". Kept out of REFUSAL on purpose:
+# "there is no specific mention of ...", "it is not possible to determine
+# ..." (also "impossible to say", "isn't possible to tell"). Kept out of
+# REFUSAL on purpose:
 # REFUSAL also decides what the app's citation check lets through, and a
 # scorer fix shouldn't change the app.
 DECLINE = re.compile(
@@ -171,34 +173,82 @@ DECLINE = re.compile(
     r"\s+(?:\w+ly\s+)?(?:mentions?|says?|states?|contains?|includes?|provides?|specif(?:y|ies)|indicates?"
     r"|gives?|lists?|names?|answers?)\b"
     r"|\bno (?:specific|explicit|direct|clear|further|such|relevant) (?:mention|information|details?|data"
-    r"|indication|reference)\b",
+    r"|indication|reference)\b"
+    r"|(?:\bnot\s+|n['’]t\s+|\bim)possible\s+to\s+(?:\w+ly\s+)?(?:determine|answer|say|tell|identify|know"
+    r"|confirm|establish)\b",
     re.I)
 
 # An opening sentence that states a universal negative about the world ("None
 # of the Outkast albums won ...", "No album ...", "Neither ...", "There was
 # no ..."), as opposed to a statement about the sources. "No, ..." (a
-# correction) doesn't count. An optional lead-in ("Based on the sources, ")
-# is skipped.
+# correction) doesn't count. An optional lead-in ending in a comma or a colon
+# ("Based on the sources, " or "Based on the sources: ") is skipped. The
+# comma form is tried first, so an opener it matched before still matches
+# the same way.
 DENIAL = re.compile(
-    r"^\W*(?:(?:based on|according to|from|in)\b[^,]{0,80},\s*)?"
+    r"^\W*(?:(?:based on|according to|from|in)\b(?:[^,]{0,80},|[^,:]{0,80}:)\s*)?"
     r"(?:none of\b|neither\b|nobody\b|no one\b|no\s+[a-z]"
     r"|there (?:is|was|are|were|has been|have been) no\b)",
     re.I)
 
 # Where the denial's own clause ends inside the opening sentence: a semicolon,
-# a colon, an em dash, or a spaced en dash (an unspaced en dash is a range,
-# "1997–2009"). "No Outkast album won; Speakerboxxx/The Love Below won it" is
-# one sentence but two clauses, and the second one contradicts the first.
-CLAUSE_END = re.compile(r"[;:—]|\s–\s")
+# a colon, an em dash, a double hyphen, or a spaced en dash or hyphen (an
+# unspaced one is a range or a compound, "1997–2009", "Jay-Z"). "No Outkast
+# album won; Speakerboxxx/The Love Below won it" is one sentence but two
+# clauses, and the second one contradicts the first. Every alternative has a
+# fixed width, so the search stays linear on long whitespace runs.
+CLAUSE_END = re.compile(r"[;:—]|--|\s[–-]\s")
+
+# A run of word characters as written (accents and apostrophes kept), so a
+# gold string's tokens can be mapped back to positions in the raw text.
+RAW_WORD = re.compile(r"[\w'’]+")
 
 
-def denial_clause(opener: str) -> str:
+def gold_spans(answers: list[str], text: str) -> list[tuple[int, int]]:
+    """Where each gold string occurs in the raw text, as (start, end) character
+    spans, matched the way gold_found() matches (norm() tokens, optional
+    leading "The")."""
+    from .aliases import norm
+    normed: dict[str, list[str]] = {}   # norm() once per distinct word
+    toks = []
+    for w in RAW_WORD.finditer(text):
+        word = w.group()
+        if word not in normed:
+            normed[word] = norm(word).split()
+        toks += [(t, w.start(), w.end()) for t in normed[word]]
+    words = [t for t, _, _ in toks]
+    spans = []
+    for a in answers:
+        gold = norm(a).split()
+        for g in [gold] + ([gold[1:]] if len(gold) > 2 and gold[0] == "the" else []):
+            if not g:
+                continue
+            for i in range(len(words) - len(g) + 1):
+                if words[i:i + len(g)] == g:
+                    spans.append((toks[i][1], toks[i + len(g) - 1][2]))
+    return spans
+
+
+def denial_clause(opener: str, answers: list[str] = ()) -> str:
     """The opener's denial clause: the opener cut at the first clause boundary
     after the denial words (DENIAL's match). Searching only after the match
-    keeps a lead-in intact, so the cut can only shorten the opener."""
+    keeps a lead-in intact, so the cut can only shorten the opener. A boundary
+    inside a gold string ("The Blueprint 2: The Gift & The Curse") is the
+    title's own punctuation, not a clause break, and is skipped."""
     m = DENIAL.match(opener)
-    end = CLAUSE_END.search(opener, m.end()) if m else None
-    return opener[:end.start()] if end else opener
+    if not m:
+        return opener
+    spans = None            # gold spans, found only once there is a break to check
+    j, covered_to = 0, -1   # furthest end of the spans that start before the mark
+    for end in CLAUSE_END.finditer(opener, m.end()):
+        if spans is None:
+            spans = sorted(gold_spans(answers, opener)) if answers else []
+        while j < len(spans) and spans[j][0] < end.start():
+            covered_to = max(covered_to, spans[j][1])
+            j += 1
+        if covered_to < end.end():
+            return opener[:end.start()]
+    return opener
 
 
 def refusal_phrase(text: str) -> bool:
@@ -250,7 +300,11 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
                    of the Outkast albums won ... Speakerboxxx/The Love Below
                    won ...", also within one sentence after a semicolon,
                    colon or dash ("No Outkast album won; Speakerboxxx/The
-                   Love Below won it"). It is never counted correct. False
+                   Love Below won it"), and after a lead-in ending in a comma
+                   or a colon ("Based on the sources: no ..."). Punctuation
+                   inside a gold title ("The Blueprint 2: The Gift & The
+                   Curse") doesn't end the denial. It is never counted
+                   correct. False
                    positive: a true universal negative followed by the answer
                    ("No album came out between them; Stankonia was released
                    right before"). The flag is printed so such answers get
@@ -260,7 +314,7 @@ def check_answer(text: str, sources: list[dict], answers: list[str], match: str)
     found = gold_found(answers, text)
     refused = declines(text)
     hedged = refusal_phrase(text)
-    clause = denial_clause(opener)
+    clause = denial_clause(opener, answers)
     rest = text.strip()[len(clause):]   # the clause is a prefix of the stripped text
     stated_later = set(gold_found(answers, rest)) - set(gold_found(answers, clause))
     contradiction = not refused and bool(DENIAL.match(opener)) and bool(stated_later)
