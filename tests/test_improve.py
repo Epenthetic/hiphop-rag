@@ -499,12 +499,15 @@ def test_command_line_applies_a_valid_overlay(tmp_path, monkeypatch):
 
 # --- saved paths and frozen sets ---------------------------------------------
 
-def test_questions_file_is_saved_repo_relative(tmp_path):
+def test_questions_file_is_saved_repo_relative(tmp_path, monkeypatch):
+    from hiphop_rag import evaluate
     from hiphop_rag.evaluate import repo_path
     assert repo_path(ROOT / "eval" / "tune1.jsonl") == "eval/tune1.jsonl"
     assert repo_path(ROOT / "eval" / ".." / "eval" / "test1.jsonl") == "eval/test1.jsonl"
-    outside = tmp_path / "mine.jsonl"
-    assert repo_path(outside) == "(outside repo)/mine.jsonl"
+    # a repo root of its own, so the answer doesn't depend on where the temp folder is
+    monkeypatch.setattr(evaluate, "ROOT", (tmp_path / "repo").resolve())
+    assert repo_path(tmp_path / "repo" / "eval" / "x.jsonl") == "eval/x.jsonl"
+    assert repo_path(tmp_path / "mine.jsonl") == "(outside repo)/mine.jsonl"
 
 
 def test_frozen_sets_have_the_heldout_format_and_no_shared_ids():

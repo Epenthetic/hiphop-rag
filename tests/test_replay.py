@@ -257,6 +257,30 @@ def test_report_names_both_configs_and_the_case_file(fakes, tmp_path):
     assert small["overlay_config"] is None
 
 
+def test_replay_hashes_and_runs_the_same_bytes(fakes, tmp_path, monkeypatch):
+    """The case file is read once; the bytes hashed are the bytes parsed."""
+    fakes(make_chat())
+    path = tmp_path / "offline_cases.json"
+    path.write_bytes(replay.CASES.read_bytes())
+    reads = []
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self == path:
+            reads.append(1)
+            if len(reads) > 1:                    # a second read would see another file
+                return b'{"cases": []}'
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    report = replay.replay(BASE, None, path, resources=resources)
+    assert reads == [1] and report["cases"] == 16
+    assert report["cases_sha256"] == hashlib.sha256(real(replay.CASES)).hexdigest()
+    assert replay.parse_cases(real(path)) == replay.load_cases(replay.CASES)
+    with pytest.raises(ValueError, match="list of objects"):
+        replay.parse_cases(b'{"cases": [1]}')
+
+
 def test_poisoned_source_is_checked_by_its_id_not_its_section(fakes, monkeypatch):
     from contextlib import nullcontext
     fakes(make_chat())
